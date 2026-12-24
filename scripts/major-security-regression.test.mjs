@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
+import process from "node:process";
 import { test } from "node:test";
 
 const root = createRequire(resolve("package.json"));
@@ -107,4 +109,42 @@ test("Nodemailer 10 consumers compose MIME without delivering mail and retain em
     assert.ok(consumer("next-auth/providers/email").default);
     transport.close();
   }
+});
+
+test("ToDesktop registers and removes events with nanoid 5 while direct app imports retain nanoid 3", () => {
+  const core = via(web, "@todesktop/client-core");
+  const util = via(core, "@todesktop/client-util");
+  assert.equal(root("./package.json").resolutions["nanoid@^4.0.2"], "5.1.16");
+  assert.equal(util("nanoid/package.json").version, "5.1.16");
+  for (const workspace of ["apps/web", "packages/lib", "packages/features"]) {
+    assert.equal(createRequire(resolve(workspace, "package.json"))("nanoid/package.json").version, "3.3.11");
+  }
+  const script = `
+    import assert from "node:assert/strict";
+    const calls = [];
+    globalThis.window = { todesktop: {
+      on: (...args) => calls.push(["on", ...args]),
+      off: (...args) => calls.push(["off", ...args]),
+    }};
+    const util = await import(${JSON.stringify(core.resolve("@todesktop/client-util"))});
+    const core = await import(${JSON.stringify(web.resolve("@todesktop/client-core"))});
+    assert.equal(core.platform.todesktop.isDesktopApp(), true);
+    for (const factory of [util.setupAddEventListener, util.typedSetupAddEventListener]) {
+      const callback = () => {};
+      const remove = await factory({ synthetic: "legacy-synthetic" })("synthetic", callback);
+      const added = calls.at(-1);
+      assert.equal(added[0], "on");
+      assert.equal(added[1], "legacy-synthetic");
+      assert.equal(added[2], callback);
+      assert.match(added[3], /^[A-Za-z0-9_-]{21}$/);
+      await remove();
+      assert.deepEqual(calls.at(-1), ["off", "legacy-synthetic", callback, added[3]]);
+    }
+  `;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr || child.stdout);
 });
