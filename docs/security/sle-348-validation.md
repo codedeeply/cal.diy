@@ -9,9 +9,15 @@ suppressed, or newly baseline-approved by this work.
 Merging this PR is the user's approval of the existing 30-day secret-scan renewal
 from #79, expiring **2027-01-23**. This work does not extend that date.
 
-The dependency gate remains blocked. Do not mark this draft ready.
+**Current update:** the user approved the three remaining package migrations.
+Nodemailer 10.6.11, websocket-driver 0.8.3 (modern-only), and standalone tar
+8.2.0 are now implemented in separate signed commits. The unchanged **local
+dependency gate passes**. PR 81 remains draft; unresolved image findings and
+Next's bundled tar are not approved or suppressed. Historical failed trials
+and the former 28-finding inventory below are retained as evidence, not as
+the current lockfile result.
 
-## Kept major trials
+## Initial kept major trials
 
 Each kept major is an independent signed commit. All versions were verified in npm
 before installation. Node 24.21.0 and Yarn 4.12.0 were used.
@@ -29,7 +35,7 @@ Next external-package configuration, inherited inventory, and tests. No applicat
 source import was found. Removal is **not** implemented and needs separate user
 approval and runtime verification.
 
-## Dropped major trials
+## Initial dropped major trials (before user-approved migrations)
 
 | Package | Trial | Evidence and reason |
 | --- | --- | --- |
@@ -92,7 +98,7 @@ required. A supported Trigger 4.9.7+ upgrade is an alternative to overriding its
 declared tar range, but increases scope. Do not simply delete `.on` assertions
 or force tar 8 across consumers.
 
-## Every remaining dependency-gate blocker
+## Historical 28 dependency-gate blockers (now cleared locally)
 
 Pinned Trivy **0.74.0**, image digest
 `ee940acbf1f58ebadb42d01434ce4609530bf1b52536afbd1eee66cd7123c5c9`,
@@ -291,3 +297,136 @@ to staging solely from Trivy's absence of a versioned package.
 No time-limited exception is added or requested by this branch. If the user
 chooses one despite unknown reachability, it requires their separate explicit
 approval, scope, owner, and expiry.
+
+## User-approved mail, WebSocket, and tar migrations
+
+| Package | Signed commit | Implementation and evidence |
+| --- | --- | --- |
+| Nodemailer | de5ee58059 | Both consumers use 10.6.11. The invalid generic/base TransportOptions casts are removed; createTransport infers the actual configured transport. Both consumers compose real MIME/envelopes through buffer-only stream transports; email-provider loading, auth/email unit tests, install and forced types pass. No real mail sent. |
+| websocket-driver | 8e78daa1ff | Pin 0.8.3; explicitly reject retired draft-75/76 handshakes. Existing modern handshake/text/binary/ping/close/extension-size tests are unchanged. New actual Faye client/server loopback text/binary connection test passes, as do Salesforce units, install and types. |
+| Standalone tar and build consumers | ac6f642cf5 | Pin tar 8.2.0; root and transitive node-gyp 13.2.0; SQLite helper patched to extractSync; Trigger CLI/SDK upgraded within major 4 to 4.9.10. No new direct dependency, application-consumer major, or feature removal beyond explicitly approved legacy drafts. |
+
+Tar consumer proofs use the actual installed code: patched SQLite extraction
+and a native in-memory SQLite query; node-gyp header installation from a local
+archive and a checksum-verified loopback HTTP stream; actual Trigger
+createContextArchive with ignored files excluded. These do not exercise a full
+native compilation or live Trigger deployment. Trigger's newer c12 uses giget
+3 rather than the removed tar-consuming giget 1 chain; old make-fetch-happen /
+cacache chains disappear with node-gyp 13.
+
+All security tests pass locally, as do the full CI-shaped unit command, forced
+types and Biome. A fresh pinned Trivy scan and the unchanged dependency gate
+pass. Foundation CI on the pushed head will continue through the image gate;
+latest run conclusions are recorded on PR 81 without a documentation-only
+repush that would trigger another full run.
+
+### Every changed WebSocket assertion
+
+These changes apply to both retired drafts 75 and 76:
+
+| Assertion | Before | Now |
+| --- | --- | --- |
+| Root resolution | 0.7.5 | Exact 0.8.3 |
+| Lock inventory | One websocket-driver at 0.7.5 | One at 0.8.3 |
+| Actual Faye dependency path | Installed 0.7.5 | Installed 0.8.3 |
+| driver.start return | Not checked | Exactly false |
+| State after handshake | open | closed |
+| Version claim | hixie-75 / hixie-76 | Removed; rejected handshakes must not claim a supported legacy session |
+| Draft-76 eight-byte handshake body | Fed to open the old protocol | No body is needed; handshake is already rejected |
+| Text-frame delivery | One "ok" message | Zero messages, state remains closed |
+| Oversized header, after first chunk | Remained open until enough length bytes arrived | Already closed; subsequent bytes cannot reopen it |
+| Oversized header, final state/messages | closed and no message | Unchanged |
+
+Every previous modern-protocol assertion remains, plus actual Faye loopback
+connection coverage. This is an authorized protocol retirement, not a claim
+that compatibility with the retired protocols was preserved.
+
+### Tar and adjacent assertion migration
+
+The same gzip creation, selected listing, async extraction, true synchronous
+extraction, long-path selection, and decompression fixture remain. Sync tests
+now call listSync/extractSync explicitly: tar 8 removed the sync option.
+The decompression test uses supported list({input}) rather than Parser events;
+it still requires the default fatal TAR_ABORT / max-decompression-ratio
+rejection and one terminal failure. An entry header may be observed before
+decompression fails. Writing again to an aborted event-emitter Parser is not
+a supported tar-8 operation and is replaced by the terminal promise check.
+
+The brace-5 behavioral and source-order regressions now use the retained
+API Extractor -> minimatch 10.2.4 -> brace-expansion 5.0.12 path, because
+Trigger 4.9.10 no longer depends on minimatch. This does not downgrade the
+installed graph: that API Extractor path already existed. Every bounded
+expansion/minimatch compatibility check remains; the new Trigger version and
+absence of its old direct minimatch dependency are asserted.
+
+## Read-only finding: Next's bundled tar is deliberately unchanged
+
+### Loader paths and production distinction
+
+All local references below are in installed **Next 16.4.1**, under
+`node_modules/next/dist/`:
+
+| File and lines | Role |
+| --- | --- |
+| lib/download-swc.js:26,77–83,131 | Imports next/dist/compiled/tar and extracts a cached/downloaded SWC archive with tar.x({file,cwd,strip:1}) |
+| lib/download-swc.js:90–123,144–172 | Builds versioned @next/swc package URLs from the configured registry, downloads to cache, then extracts native or WASM bindings |
+| build/swc/index.js:277–305,311–345 | Download fallback only after missing native/WASM bindings; normally loads already installed bindings first |
+| build/swc/install-bindings.js:27 | Explicit bindings-install step calls loadBindings |
+| build/next-config-ts/transpile-config.js:110 | TypeScript configuration transpilation can call loadBindings |
+| server/config.js:1392–1395 | Lightning CSS binding load explicitly excludes PHASE_PRODUCTION_SERVER |
+| server/config.js:1243–1256; build/utils.js:1210,1225 | Generated standalone server sets serialized standalone config and isDev:false; config loading returns that serialized config before TS transpilation or Lightning CSS loading |
+| server/dev/hot-reloader-turbopack.js:20; server/lib/router-utils/setup-dev-bundler.js:23–24 | Development bundler/SWC paths |
+
+The extraction path is a development/build/binding-download fallback, not an
+identified public archive-upload route. The normal standalone production path
+does not need to download SWC. This is source-level evidence, not a proof that
+every possible custom production import can never call loadBindings.
+
+Archive bytes come from the configured package registry or existing SWC cache,
+not from a demonstrated application request. lib/helpers/get-registry.js:14–32
+selects the package-manager registry (default npm HTTPS). An attacker controlling
+that registry, package supply chain, or writable cache could influence archive
+bytes. No unauthenticated HTTP-request-to-archive path was found; actual attacker
+control in staging is **unknown**, not asserted absent. No hostile archives were
+sent to staging.
+
+### Version, advisories, and scan visibility
+
+Upstream Next's published source pins its bundle input to **tar 7.5.11**
+in packages/next/package.json; taskfile.js ncc_tar compiles it into the
+versionless next/dist/compiled/tar package. All **18 historical tar advisory
+IDs** in the table above apply to 7.5.11 according to GitHub advisory ranges
+(commas normalized before npm-semver evaluation). Whether each vulnerable
+operation is reached by the SWC file-extraction subset is not established.
+
+The dependency gate sees the standalone yarn.lock package, now tar 8.2.0,
+and does not inventory Next's compiled copy. Syft identifies that copy at
+`/calcom/node_modules/next/dist/compiled/tar/package.json` with version UNKNOWN;
+Trivy's existing image report does not attach those tar CVEs to it.
+**That is a version/coverage visibility gap, not a tar security pass.**
+Debian's tar executable is a separate package and must not be confused with it.
+
+### Upstream status, inspected read-only
+
+Next v16.5.3 (latest stable within major 16) and canary 16.6.0-canary.34 still
+pin tar 7.5.11, with no tar override found in the stable root manifest.
+A same-major Next update therefore does not supply the requested tar-8 fix.
+The previous upstream bump is [merged PR 91233](https://github.com/vercel/next.js/pull/91233)
+(7.5.7 -> 7.5.11, merged 2026-03-12).
+Read-only open-title/security searches found no matching tar-8 security fix;
+[open PR 87834](https://github.com/vercel/next.js/pull/87834) concerns
+cross-platform tar paths, not this security upgrade. Search results are not
+proof that no differently titled/private report exists. Nothing was posted
+upstream, and the Next bundle was not patched, rebundled, or overridden.
+
+## Six latent image findings: scoped fix availability
+
+Debian's security tracker still lists CVE-2026-120664 as open/postponed for
+trixie, with trixie-security at 3.5.10-1~deb13u1. No fixed Debian pin exists
+in that release; the three OpenSSL UNKNOWN findings cannot be cleared by a
+supported pin update at this time.
+
+Latest nanoid 4 remains 4.0.2. Its three HIGH findings require leaving major 4
+(patched major 3/5 lines exist). The user explicitly excluded a nanoid major
+change; none was made. These six image findings remain for a separate decision,
+with no exception or approval added.
