@@ -419,14 +419,20 @@ cross-platform tar paths, not this security upgrade. Search results are not
 proof that no differently titled/private report exists. Nothing was posted
 upstream, and the Next bundle was not patched, rebundled, or overridden.
 
-## Six latent image findings: scoped fix availability
+## Historical six image findings: current scoped status
 
 Debian's security tracker still lists CVE-2026-120664 as open/postponed for
 trixie, with trixie-security at 3.5.10-1~deb13u1. No fixed Debian pin exists
-in that release; the three OpenSSL UNKNOWN findings cannot be cleared by a
-supported pin update at this time.
+in that release; the three historical OpenSSL UNKNOWN findings affect
+libssl3t64, openssl, and openssl-provider-legacy, independently of nanoid.
+They remain unfixed; a later scan severity change is not remediation.
 
-Latest nanoid 4 remains 4.0.2. Its three HIGH findings require leaving major 4
-(patched major 3/5 lines exist). The user explicitly excluded a nanoid major
-change; none was made. These six image findings remain for a separate decision,
-with no exception or approval added.
+The user subsequently approved promoting the isolated nanoid trial. The scoped
+root resolution `"nanoid@^4.0.2": "5.1.16"` moves the ToDesktop
+client-core -> client-util path off 4.0.2. The three historical HIGH findings
+on that major-4 path (CVE-2026-67213, CVE-2026-67214, CVE-2026-73086) are
+addressed by 5.1.16; the lockfile no longer contains nanoid 4.0.2.
+Direct application nanoid 3.3.11 consumers are unchanged and retain their
+three HIGH findings with those advisory IDs. Fixing ToDesktop does not resolve
+the major-3 findings or either bundled/OS OpenSSL exposure. No new exception,
+baseline approval, or gate change was added.
