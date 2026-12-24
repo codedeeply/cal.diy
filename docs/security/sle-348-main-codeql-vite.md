@@ -225,3 +225,50 @@ Residual limits: this is application-level destination pinning, not a guarantee
 against operator routing/NAT changes, a compromised public destination, or
 public services acting as proxies. The explicit development loopback exception
 remains intentional and does not apply to public-to-local redirect chains.
+
+## Basecamp project-list authorization review: leave code unchanged
+
+The official GetProject endpoint returns the project only when the credential's
+principal can access it; the project's numeric ID is not itself authorization.
+Our handler requires a session, selects a credential for that session user,
+validates the decimal project ID, uses the fixed Basecamp origin and rejects
+redirects. Basecamp remains the authoritative permission check on that request.
+
+Matching the input against projects.json first would not add an independent
+authorization boundary: the list is filtered by the same credential and can
+be stale by the time of GetProject. It is paginated (official README describes
+geared pages of 15/30/50/100). The existing sibling projects handler retrieves
+one page for its UI. Using that page as an allowlist would reject legitimate
+later-page projects; safely traversing every Link page adds potentially
+unbounded requests and latency for large accounts, still followed by the same
+authoritative GetProject check. Therefore it is neither a small independent
+authorization improvement nor a safe one-page check. No membership-list
+round trip or Basecamp code change is made in this follow-up.
+
+Sources: https://github.com/basecamp/bc3-api/blob/master/sections/projects.md
+(Get a project: “granted they have access to it”) and
+https://github.com/basecamp/bc3-api#pagination. Existing decimal/path/redirect
+regressions remain the validation evidence, not a claim that numeric IDs grant
+access to any project.
+
+## Supported finding dispositions: none applied
+
+The current Foundation gate has **no per-finding expiring CodeQL exception**.
+It reads raw SARIF and does not consult GitHub alert dismissal state or accept
+SARIF suppression metadata as an approval. A GitHub dismissal would be recorded
+on that code-scanning alert in GitHub, with a reason/comment but no automatic
+expiry; it would not make this raw-SARIF gate pass.
+
+The narrowest existing source-inheritance identity is the tuple
+`[rule ID, file URI, primaryLocationLineHash]`, consumed once per finding in
+`.github/sle-119/inherited-baseline.json`. It has no expiry and is hash-pinned in
+scripts/foundation-baseline.mjs. Adding an entry requires a separately reviewed
+baseline/hash policy change, explicitly outside this task. It would not clear
+the separate publication evaluator's >=9.0 CRITICAL block anyway:
+scripts/foundation-publication.mjs accepts no residual-critical waiver.
+
+Therefore there is no supported narrow dismissal/exception with a recording
+location and expiry that can green both gates under the present limits.
+No alert, baseline, gate, suppression or policy state is changed. Any surviving
+finding is reported with its exact location, input flow, controls, tests and
+residual risk for the user's decision, not automatically dispositioned.
