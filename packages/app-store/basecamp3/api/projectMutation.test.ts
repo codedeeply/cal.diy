@@ -1,7 +1,10 @@
+import type { CredentialPayload } from "@calcom/types/Credential";
 import type { NextApiRequest } from "next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import BuildCalendarService from "../lib/CalendarService";
 import { basecampId } from "../lib/request";
 import { handler } from "./projectMutation";
+import { handler as projectsHandler } from "./projects";
 
 const mocks = vi.hoisted(() => ({
   keys: vi.fn(),
@@ -11,9 +14,11 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@calcom/app-store/_utils/getAppKeysFromSlug", () => ({ default: mocks.keys }));
 vi.mock("@calcom/app-store/basecamp3/lib/helpers", () => ({ refreshAccessToken: mocks.refresh }));
-vi.mock("@calcom/prisma", () => ({
-  default: { credential: { findFirst: mocks.findFirst, update: mocks.update } },
-}));
+vi.mock("@calcom/prisma", () => {
+  const prisma = { credential: { findFirst: mocks.findFirst, update: mocks.update } };
+  return { default: prisma, prisma };
+});
+vi.mock("../lib/getBasecampKeys", () => ({ getBasecampKeys: mocks.keys }));
 vi.mock("@calcom/lib/server/defaultHandler", () => ({ defaultHandler: vi.fn() }));
 vi.mock("@calcom/lib/server/defaultResponder", () => ({ defaultResponder: vi.fn() }));
 
@@ -28,11 +33,43 @@ describe("Basecamp project request boundary", () => {
     mocks.keys.mockResolvedValue({ user_agent: "cal.diy" });
     mocks.findFirst.mockResolvedValue({
       id: 1,
+      type: "basecamp3_other_calendar",
       key: { account: { id: 123 }, access_token: "test-token", expires_at: Date.now() + 60_000 },
     });
     fetchMock.mockResolvedValue(Response.json({ dock: [{ name: "schedule", id: 42 }] }));
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    handler,
+    projectsHandler,
+  ])("does not select, refresh or send another app's credential", async (run) => {
+    const other = {
+      id: 99,
+      type: "google_calendar",
+      key: { account: { id: 123 }, access_token: "other-app-token", expires_at: Date.now() + 60_000 },
+    };
+    mocks.findFirst.mockImplementation(({ where }) =>
+      Promise.resolve(where.type === "basecamp3_other_calendar" ? null : other)
+    );
+    await expect(run(request("123"))).rejects.toMatchObject({ statusCode: 403 });
+    expect(mocks.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: 7, type: "basecamp3_other_calendar" },
+      })
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+
+  it("rejects a wrong-app payload at refresh and calendar entry points too", async () => {
+    const other = { id: 99, type: "google_calendar", key: {} } as CredentialPayload;
+    const { refreshAccessToken } = await vi.importActual<typeof import("../lib/helpers")>("../lib/helpers");
+    await expect(refreshAccessToken(other)).rejects.toMatchObject({ statusCode: 403 });
+    expect(() => BuildCalendarService(other)).toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mocks.keys).not.toHaveBeenCalled();
+  });
 
   it("keeps the documented decimal project request and refuses redirect following", async () => {
     await expect(handler(request("2085958504"))).resolves.toEqual({

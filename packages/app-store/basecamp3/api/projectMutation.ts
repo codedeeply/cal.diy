@@ -9,6 +9,7 @@ import prisma from "@calcom/prisma";
 import { credentialForCalendarServiceSelect } from "@calcom/prisma/selects/credential";
 import type { NextApiRequest } from "next";
 import { z } from "zod";
+import appConfig from "../config.json";
 
 interface IDock {
   id: number;
@@ -35,11 +36,11 @@ export async function handler(req: NextApiRequest) {
   const { user_agent } = await getAppKeysFromSlug("basecamp3");
 
   const credential = await prisma.credential.findFirst({
-    where: { userId },
+    where: { userId, type: appConfig.type },
     select: credentialForCalendarServiceSelect,
   });
 
-  if (!credential) {
+  if (!credential || credential.type !== appConfig.type) {
     throw new HttpError({ statusCode: 403, message: "No credential found for user" });
   }
 

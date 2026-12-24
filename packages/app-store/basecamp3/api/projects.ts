@@ -8,8 +8,9 @@ import { defaultResponder } from "@calcom/lib/server/defaultResponder";
 import prisma from "@calcom/prisma";
 import { credentialForCalendarServiceSelect } from "@calcom/prisma/selects/credential";
 import type { NextApiRequest } from "next";
+import appConfig from "../config.json";
 
-async function handler(req: NextApiRequest) {
+export async function handler(req: NextApiRequest) {
   const userId = req.session?.user?.id;
   if (!userId) {
     throw new HttpError({ statusCode: 401, message: "Unauthorized" });
@@ -18,11 +19,11 @@ async function handler(req: NextApiRequest) {
   const { user_agent } = await getAppKeysFromSlug("basecamp3");
 
   const credential = await prisma.credential.findFirst({
-    where: { userId },
+    where: { userId, type: appConfig.type },
     select: credentialForCalendarServiceSelect,
   });
 
-  if (!credential) {
+  if (!credential || credential.type !== appConfig.type) {
     throw new HttpError({ statusCode: 403, message: "No credential found for user" });
   }
 

@@ -1,3 +1,4 @@
+import { HttpError } from "@calcom/lib/http-error";
 import logger from "@calcom/lib/logger";
 import prisma from "@calcom/prisma";
 import type {
@@ -10,6 +11,7 @@ import type {
 } from "@calcom/types/Calendar";
 import type { CredentialPayload } from "@calcom/types/Credential";
 import getAppKeysFromSlug from "../../_utils/getAppKeysFromSlug";
+import appConfig from "../config.json";
 import { refreshAccessToken as getNewTokens } from "./helpers";
 import { basecampFetch, basecampId } from "./request";
 import type { BasecampToken } from "./types";
@@ -43,6 +45,9 @@ class BasecampCalendarService implements Calendar {
   private log: typeof logger;
 
   constructor(credential: CredentialPayload) {
+    if (credential.type !== appConfig.type) {
+      throw new HttpError({ statusCode: 403, message: "Not a Basecamp credential" });
+    }
     this.integrationName = "basecamp3";
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     getAppKeysFromSlug("basecamp3").then(({ user_agent }: any) => {
