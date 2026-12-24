@@ -27,12 +27,13 @@ const glob10 = via(web, "glob");
 const minimatch9 = via(glob10, "minimatch");
 const features = createRequire(resolve("packages/features/package.json"));
 const trigger = via(features, "trigger.dev");
-const minimatch10 = via(trigger, "minimatch");
+const apiExtractor = via(root, "@microsoft/api-extractor");
+const minimatch10 = via(apiExtractor, "minimatch");
 
 const consumers = {
   1: { minimatch: minimatch3, minimatchVersion: "3.1.5", braceVersion: "1.1.21" },
   2: { minimatch: minimatch9, minimatchVersion: "9.0.9", braceVersion: "2.1.7" },
-  5: { minimatch: minimatch10, minimatchVersion: "10.2.5", braceVersion: "5.0.12" },
+  5: { minimatch: minimatch10, minimatchVersion: "10.2.4", braceVersion: "5.0.12" },
 };
 
 const modeTimeouts = {
@@ -169,8 +170,9 @@ if (process.argv[2]) {
     assert.equal(glob7("glob/package.json").dependencies.minimatch, "^3.1.1");
     assert.equal(web("./package.json").devDependencies.glob, "10.4.5");
     assert.equal(glob10("glob/package.json").dependencies.minimatch, "^9.0.4");
-    assert.equal(features("./package.json").devDependencies["trigger.dev"], "4.5.9");
-    assert.equal(trigger("trigger.dev/package.json").dependencies.minimatch, "^10.0.1");
+    assert.equal(features("./package.json").devDependencies["trigger.dev"], "4.9.10");
+    assert.equal(trigger("trigger.dev/package.json").dependencies.minimatch, undefined);
+    assert.equal(apiExtractor("@microsoft/api-extractor/package.json").dependencies.minimatch, "10.0.3");
 
     const lock = readFileSync(resolve("yarn.lock"), "utf8");
     const versions = [...lock.matchAll(/^\s+resolution: "brace-expansion@npm:([^"]+)"$/gm)]

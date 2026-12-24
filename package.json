@@ -107,7 +107,7 @@
     "lint-staged": "12.5.0",
     "mailhog": "4.16.0",
     "next-router-mock": "0.9.12",
-    "node-gyp": "10.2.0",
+    "node-gyp": "13.2.0",
     "node-ical": "0.16.1",
     "prismock": "1.35.3",
     "resize-observer-polyfill": "1.5.1",
@@ -189,7 +189,8 @@
     "@adobe/css-tools": "4.3.2",
     "jsondiffpatch": "0.7.2",
     "min-document": "2.19.1",
-    "tar": "7.5.21",
+    "tar": "8.2.0",
+    "node-gyp": "13.2.0",
     "faye-websocket/websocket-driver": "0.8.3",
     "lodash": "4.18.1",
     "lodash-es": "4.18.1",
@@ -256,7 +257,8 @@
     "brace-expansion@^2.0.1": "2.1.7",
     "brace-expansion@^2.0.2": "2.1.7",
     "brace-expansion@^1.1.7": "1.1.21",
-    "i18next-fs-backend": "^2.6.6"
+    "i18next-fs-backend": "^2.6.6",
+    "sqlite3@npm:5.1.7": "patch:sqlite3@npm%3A5.1.7#~/.yarn/patches/sqlite3-npm-5.1.7-0efaca1baf.patch"
   },
   "packageExtensions": {
     "ink@3.2.0": {
