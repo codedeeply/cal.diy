@@ -88,3 +88,23 @@ test("mssql loads tedious 20 and constructs a connection pool without contacting
   assert.equal(pool.connected, false);
   await pool.close();
 });
+
+test("Nodemailer 10 consumers compose MIME without delivering mail and retain email-provider loading", async () => {
+  for (const workspace of ["apps/web", "packages/features/auth"]) {
+    const consumer = createRequire(resolve(workspace, "package.json"));
+    assert.equal(consumer("./package.json").dependencies.nodemailer, "10.6.11");
+    assert.equal(consumer("nodemailer/package.json").version, "10.6.11");
+    const transport = consumer("nodemailer").createTransport({ streamTransport: true, buffer: true });
+    const result = await transport.sendMail({
+      from: "Sender <sender@example.test>",
+      to: "Receiver <receiver@example.test>",
+      subject: "Synthetic mail fixture",
+      text: "Synthetic body",
+    });
+    assert.deepEqual(result.envelope.to, ["receiver@example.test"]);
+    assert.match(result.message.toString(), /Subject: Synthetic mail fixture/);
+    assert.match(result.message.toString(), /Synthetic body/);
+    assert.ok(consumer("next-auth/providers/email").default);
+    transport.close();
+  }
+});
