@@ -7,9 +7,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const workspaces = {
-  "apps/web": "16.4.1",
+  "apps/web": "16.4.5",
   "apps/docs": "15.5.28",
-  "packages/platform/examples/base": "16.4.1",
+  "packages/platform/examples/base": "16.4.5",
   "example-apps/credential-sync": "15.5.28",
 };
 
