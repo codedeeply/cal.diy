@@ -91,3 +91,24 @@ Requested package builds, not publication/prepack/deployment:
 Full validation and branch-dispatch results are reported in the draft PR rather
 than asserting a full-analysis success from a diff-informed PR check.
 No CodeRabbit review is requested unless all required checks pass.
+
+## Approved follow-up 1: Basecamp
+
+Official sources checked before editing:
+https://github.com/basecamp/basecamp-sdk/blob/main/openapi.json declares the
+account ID as `^[0-9]+$` and projectId as integer/int64; GetProject returns
+200 JSON. https://github.com/basecamp/bc3-api/blob/master/sections/projects.md
+documents `/projects/1.json` directly, and
+https://github.com/basecamp/bc3-api#making-a-request uses canonical HTTPS
+account-prefixed URLs without `curl -L`. Its redirect guidance specifically
+concerns file downloads, not these JSON/project or OAuth endpoints.
+No live authenticated requests were made.
+
+Project input is now decimal-only and rejected before keys/credentials/token
+refresh or fetch. Account/resource path IDs are checked too. `projects.ts`
+no longer trusts persisted account.href; it builds the canonical API URL from
+the validated account ID. All authenticated Basecamp requests, including sibling
+callback, refresh and CalendarService operations, use redirect:error and reject
+3xx responses. No file-download integration is present or changed.
+Tests cover valid input, traversal, encoded slash, query/fragment, wrong type,
+trailing newline, stored identifiers and redirect failure without mutation.

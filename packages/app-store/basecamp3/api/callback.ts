@@ -1,12 +1,11 @@
-import type { NextApiRequest, NextApiResponse } from "next";
-
 import { WEBAPP_URL } from "@calcom/lib/constants";
 import prisma from "@calcom/prisma";
-
+import type { NextApiRequest, NextApiResponse } from "next";
 import getAppKeysFromSlug from "../../_utils/getAppKeysFromSlug";
 import getInstalledAppPath from "../../_utils/getInstalledAppPath";
 import { decodeOAuthState } from "../../_utils/oauth/decodeOAuthState";
 import appConfig from "../config.json";
+import { basecampFetch } from "../lib/request";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const { code } = req.query;
@@ -22,7 +21,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     code: code as string,
   });
   // gets access token
-  const accessTokenResponse = await fetch(
+  const accessTokenResponse = await basecampFetch(
     `https://launchpad.37signals.com/authorization/token?${params.toString()}`,
     {
       method: "POST",
@@ -49,7 +48,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   // expiry date of 2 weeks
   tokenResponseBody["expires_at"] = Date.now() + 1000 * 3600 * 24 * 14;
   // get user details such as projects and account info
-  const userAuthResponse = await fetch("https://launchpad.37signals.com/authorization.json", {
+  const userAuthResponse = await basecampFetch("https://launchpad.37signals.com/authorization.json", {
     headers: {
       "User-Agent": user_agent as string,
       Authorization: `Bearer ${tokenResponseBody.access_token}`,

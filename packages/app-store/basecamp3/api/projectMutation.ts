@@ -1,23 +1,23 @@
-import type { NextApiRequest } from "next";
-import { z } from "zod";
-
 import getAppKeysFromSlug from "@calcom/app-store/_utils/getAppKeysFromSlug";
 import { refreshAccessToken } from "@calcom/app-store/basecamp3/lib/helpers";
+import { basecampFetch, basecampId, decimalIdSchema } from "@calcom/app-store/basecamp3/lib/request";
 import type { BasecampToken } from "@calcom/app-store/basecamp3/lib/types";
 import { HttpError } from "@calcom/lib/http-error";
 import { defaultHandler } from "@calcom/lib/server/defaultHandler";
 import { defaultResponder } from "@calcom/lib/server/defaultResponder";
 import prisma from "@calcom/prisma";
 import { credentialForCalendarServiceSelect } from "@calcom/prisma/selects/credential";
+import type { NextApiRequest } from "next";
+import { z } from "zod";
 
 interface IDock {
   id: number;
   name: string;
 }
 
-const ZProjectMutationInputSchema = z.object({ projectId: z.string() });
+const ZProjectMutationInputSchema = z.object({ projectId: decimalIdSchema });
 
-async function handler(req: NextApiRequest) {
+export async function handler(req: NextApiRequest) {
   const userId = req.session?.user?.id;
   if (!userId) {
     throw new HttpError({ statusCode: 401, message: "Unauthorized" });
@@ -44,13 +44,13 @@ async function handler(req: NextApiRequest) {
   }
 
   let credentialKey = credential.key as BasecampToken;
+  const basecampUserId = basecampId(credentialKey.account.id);
 
   if (credentialKey.expires_at < Date.now()) {
     credentialKey = (await refreshAccessToken(credential)) as BasecampToken;
   }
 
-  const basecampUserId = credentialKey.account.id;
-  const scheduleResponse = await fetch(
+  const scheduleResponse = await basecampFetch(
     `https://3.basecampapi.com/${basecampUserId}/projects/${projectId}.json`,
     {
       headers: {

@@ -1,0 +1,82 @@
+import type { NextApiRequest } from "next";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { basecampId } from "../lib/request";
+import { handler } from "./projectMutation";
+
+const mocks = vi.hoisted(() => ({
+  keys: vi.fn(),
+  findFirst: vi.fn(),
+  update: vi.fn(),
+  refresh: vi.fn(),
+}));
+vi.mock("@calcom/app-store/_utils/getAppKeysFromSlug", () => ({ default: mocks.keys }));
+vi.mock("@calcom/app-store/basecamp3/lib/helpers", () => ({ refreshAccessToken: mocks.refresh }));
+vi.mock("@calcom/prisma", () => ({
+  default: { credential: { findFirst: mocks.findFirst, update: mocks.update } },
+}));
+vi.mock("@calcom/lib/server/defaultHandler", () => ({ defaultHandler: vi.fn() }));
+vi.mock("@calcom/lib/server/defaultResponder", () => ({ defaultResponder: vi.fn() }));
+
+describe("Basecamp project request boundary", () => {
+  const fetchMock = vi.fn();
+  const request = (projectId: unknown) =>
+    ({ session: { user: { id: 7 } }, body: { projectId } }) as NextApiRequest;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("fetch", fetchMock);
+    mocks.keys.mockResolvedValue({ user_agent: "cal.diy" });
+    mocks.findFirst.mockResolvedValue({
+      id: 1,
+      key: { account: { id: 123 }, access_token: "test-token", expires_at: Date.now() + 60_000 },
+    });
+    fetchMock.mockResolvedValue(Response.json({ dock: [{ name: "schedule", id: 42 }] }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps the documented decimal project request and refuses redirect following", async () => {
+    await expect(handler(request("2085958504"))).resolves.toEqual({
+      message: "Updated project successfully",
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://3.basecampapi.com/123/projects/2085958504.json",
+      expect.objectContaining({ redirect: "error" })
+    );
+    expect(mocks.update).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    "../people",
+    "12%2F34",
+    "12/34",
+    "12?x=1",
+    "12#fragment",
+    "",
+    "12\n",
+    123,
+    null,
+    {},
+  ])("rejects invalid project input %j before any request", async (value) => {
+    await expect(handler(request(value))).rejects.toMatchObject({ statusCode: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mocks.keys).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+
+  it("rejects a redirect response without updating stored credentials", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(null, { status: 302, headers: { Location: "http://127.0.0.1" } })
+    );
+    await expect(handler(request("123"))).rejects.toMatchObject({ statusCode: 502 });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it("validates persisted account and resource identifiers too", () => {
+    expect(basecampId(123)).toBe("123");
+    expect(basecampId("123")).toBe("123");
+    for (const value of ["../123", "12%2f34", "12?x", "12#x", "12\n", -1, 1.5, Number.NaN]) {
+      expect(() => basecampId(value)).toThrow();
+    }
+  });
+});

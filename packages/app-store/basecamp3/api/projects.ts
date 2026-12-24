@@ -1,13 +1,13 @@
-import type { NextApiRequest } from "next";
-
 import getAppKeysFromSlug from "@calcom/app-store/_utils/getAppKeysFromSlug";
 import { refreshAccessToken } from "@calcom/app-store/basecamp3/lib/helpers";
+import { basecampFetch, basecampId } from "@calcom/app-store/basecamp3/lib/request";
 import type { BasecampToken } from "@calcom/app-store/basecamp3/lib/types";
+import { HttpError } from "@calcom/lib/http-error";
 import { defaultHandler } from "@calcom/lib/server/defaultHandler";
 import { defaultResponder } from "@calcom/lib/server/defaultResponder";
 import prisma from "@calcom/prisma";
 import { credentialForCalendarServiceSelect } from "@calcom/prisma/selects/credential";
-import { HttpError } from "@calcom/lib/http-error";
+import type { NextApiRequest } from "next";
 
 async function handler(req: NextApiRequest) {
   const userId = req.session?.user?.id;
@@ -32,12 +32,13 @@ async function handler(req: NextApiRequest) {
     return { currentProject: null, projects: [] };
   }
 
+  const accountId = basecampId(credentialKey.account.id);
   if (credentialKey.expires_at < Date.now()) {
     credentialKey = (await refreshAccessToken(credential)) as BasecampToken;
   }
 
-  const url = `${credentialKey.account.href}/projects.json`;
-  const resp = await fetch(url, {
+  const url = `https://3.basecampapi.com/${accountId}/projects.json`;
+  const resp = await basecampFetch(url, {
     headers: { "User-Agent": user_agent as string, Authorization: `Bearer ${credentialKey.access_token}` },
   });
 
