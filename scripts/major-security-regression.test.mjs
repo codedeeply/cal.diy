@@ -37,3 +37,19 @@ test("remark-mdx-frontmatter loads and transforms TOML metadata with TOML 5", as
   frontmatter()(tree);
   assert.ok(tree.children.some((node) => node.type === "mdxjsEsm"));
 });
+
+test("GraphQL schema and codegen consumers load with utils 12 and execute a mapped schema", async () => {
+  assert.equal(root("./package.json").resolutions["@graphql-tools/utils"], "12.0.2");
+  const graphql = root("graphql");
+  const { mapSchema } = root("@graphql-tools/utils");
+  const schema = mapSchema(graphql.buildSchema("type Query { fixture: String }"), {});
+  const result = await graphql.graphql({
+    schema,
+    source: "{ fixture }",
+    rootValue: { fixture: "synthetic" },
+  });
+  assert.equal(result.data.fixture, "synthetic");
+  assert.equal(result.errors, undefined);
+  assert.ok(root("@graphql-codegen/cli").generate);
+  assert.ok(root("@graphql-tools/schema").makeExecutableSchema);
+});
