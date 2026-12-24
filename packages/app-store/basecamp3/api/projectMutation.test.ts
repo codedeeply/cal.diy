@@ -41,6 +41,26 @@ describe("Basecamp project request boundary", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it.each([
+    "9007199254740992",
+    "9007199254740993",
+    "999999999999999999999999",
+  ])("rejects unsafe stored numeric project ID %s before any request", async (id) => {
+    await expect(handler(request(id))).rejects.toMatchObject({ statusCode: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mocks.keys).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it("stores the largest safe project ID without rounding", async () => {
+    await handler(request("9007199254740991"));
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { key: expect.objectContaining({ projectId: Number.MAX_SAFE_INTEGER }) },
+      })
+    );
+  });
+
+  it.each([
     handler,
     projectsHandler,
   ])("does not select, refresh or send another app's credential", async (run) => {

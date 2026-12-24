@@ -292,3 +292,26 @@ The separate avatar route also calls the existing SVG-to-PNG imageUtils helper
 for stored SVG avatars, outside this item's changed path. A broader bounded
 decoder design or a trusted/pre-rendered SVG asset path needs user approval
 before proceeding. CI success must not be treated as resolving this known risk.
+
+## Independent robustness review: completed items and proof
+
+| Item | Implementation | Local failing-first proof / compatibility |
+| --- | --- | --- |
+| 1 | One settlement guard; reject 204/205 and invalid HTTP statuses before Response construction; catch callback construction errors; close/error/abort/upgrade outcomes reject into no-image fallback | Synthetic event tests fail on the previous code and pass now, with tiny bodies and a 100 ms watchdog. No remote status can throw out of the guarded end callback or leave upgrade sockets open. Existing native loopback TLS tests still pass. |
+| 2 | STOPPED, not fixed; legitimate SVG app logos identified above | Only the existing tiny SVG compatibility test was run. No exhaustion payload. Explicit decoder pixel/frame/time limits remain open for user decision. |
+| 3 | Allow only ipaddr unicast IPv4 and native global-unicast IPv6 in 2000::/3; reject translation/transition, site-local, multicast/broadcast and legacy compatible forms; retain mapped public IPv4 | New range tests failed first. ipaddr normalizes dotted compatible syntax to mapped, so original syntax is checked before allowing mapped IPv4. Public IPv4/IPv6/mapped and existing self-hosted webhook exceptions pass. |
+| 4 | One five-second network budget across DNS, every redirect and body; pass the same abort signal into native request, and ignore late DNS results | Stalled-DNS, slow-redirect and stalled-body tests fail first and pass with fake time. No real sleeps or network are used. This is a network deadline, not a claim to bound native decode work in stopped item 2. |
+| 5 | Both Basecamp credential lookups include basecamp3_other_calendar; defensive wrong-type rejection in both handlers, refresh helper and calendar constructor | Mocked wrong-app lookup/refresh tests fail first and pass now. No unrelated credential is selected, refreshed or sent. The callback creates a credential with config.type; remaining sibling updates use the supplied credential ID rather than another user-only lookup. |
+| 6 | Project input must convert to a safe integer before any request; current numeric token shape retained | 2^53, 2^53+1 and larger decimal strings fail first; now rejected before keys/HTTP/update. MAX_SAFE_INTEGER persists exactly. No schema change. |
+
+Other SSRF helper callers inspected: webhook create/edit/test, logo route,
+Zod wrappers, and the API v2 team validator through platform-libraries. Existing
+self-hosted URL policy still bypasses private-IP restrictions before reaching
+the tightened IP helper; private HTTP webhooks and a ULA CalDAV-shaped URL are
+covered by compatibility tests. The CalDAV integration has no direct import
+of this helper. No live webhook/CalDAV server was contacted; integration
+reachability is not claimed from these unit tests.
+
+The earlier statement that userId-only Basecamp selection was sufficient is
+superseded by item 5: user ownership alone did not select the correct app type.
+No gate/baseline/hash, alert, dependency, schema or deployment state is changed.

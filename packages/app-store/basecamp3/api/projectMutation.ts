@@ -16,7 +16,10 @@ interface IDock {
   name: string;
 }
 
-const ZProjectMutationInputSchema = z.object({ projectId: decimalIdSchema });
+// Credential consumers store and read projectId as a number, so reject precision loss at the input boundary.
+const ZProjectMutationInputSchema = z.object({
+  projectId: decimalIdSchema.refine((id) => Number.isSafeInteger(Number(id))),
+});
 
 export async function handler(req: NextApiRequest) {
   const userId = req.session?.user?.id;
