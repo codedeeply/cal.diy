@@ -5,7 +5,7 @@ import process from "node:process";
 import { WEBAPP_URL } from "../constants";
 import { isBlockedHostname, isPrivateIP } from "../ssrfProtection";
 import { decodeOgImage } from "./boundedImage";
-import { readBundledAppLogo } from "./bundledAppLogo";
+import { isDefaultAvatarRedirect, readBundledImage } from "./bundledImage";
 import { requestPinnedImage } from "./pinnedHttp";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -52,6 +52,12 @@ async function permitted(url: URL, allowDevelopmentOrigin: boolean): Promise<Loo
   }
 }
 
+async function loadBundledImage(input: string): Promise<{ image: string | null } | undefined> {
+  const bundled = await readBundledImage(input);
+  if (!bundled) return undefined;
+  return { image: bundled.bytes && (await decodeOgImage(bundled.bytes, bundled.svg)) };
+}
+
 /** Fetch here so ImageResponse never receives an unvalidated remote image URL. */
 export async function loadOgImage(input: string | null | undefined): Promise<string | null> {
   if (!input) return null;
@@ -59,8 +65,8 @@ export async function loadOgImage(input: string | null | undefined): Promise<str
   const deadline = setTimeout(() => controller.abort(new Error("OG image network deadline exceeded")), 5_000);
   const { signal } = controller;
   try {
-    const bundled = await readBundledAppLogo(input);
-    if (bundled) return bundled.bytes ? await decodeOgImage(bundled.bytes, bundled.svg) : null;
+    const bundled = await loadBundledImage(input);
+    if (bundled) return bundled.image;
     let url = new URL(input, WEBAPP_URL);
     // Noncanonical/absolute SVG-looking URLs are not identifiers for bundled assets.
     if (url.pathname.toLowerCase().endsWith(".svg")) return null;
@@ -76,6 +82,7 @@ export async function loadOgImage(input: string | null | undefined): Promise<str
         await response.body?.cancel();
         const location = response.headers.get("location");
         if (!location) return null;
+        if (isDefaultAvatarRedirect(location)) return (await loadBundledImage(location))?.image ?? null;
         url = new URL(location, url);
         continue;
       }

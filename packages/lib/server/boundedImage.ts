@@ -1,60 +1,72 @@
 import sharp from "sharp";
+import { sanitizeRaster } from "./rasterContainer";
 
-const MAX_PIXELS = 4 * 1024 * 1024;
-const MAX_DIMENSION = 4096;
-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+/** The preview shows images at 160-172 px, plus a blurred backdrop. */
+const OUTPUT_SIZE = 512;
+/** Bundled logos declare up to 3004 px square, but librsvg only rasterizes them at OUTPUT_SIZE. */
+const MAX_TRUSTED_SVG_PIXELS = 4096 * 4096;
+const MAX_REMOTE_PIXELS = 4 * 1024 * 1024;
+const DEADLINE_MS = 2_000;
+const MAX_ACTIVE = 2;
+const MAX_WAITING = 8;
 
-function rasterFormat(bytes: Buffer): string | null {
-  if (bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return "png";
-  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "jpeg";
-  if (bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP")
-    return "webp";
-  return null;
+let active = 0;
+const waiting: (() => void)[] = [];
+
+function startNext(): void {
+  while (active < MAX_ACTIVE) {
+    const start = waiting.shift();
+    if (!start) return;
+    active++;
+    start();
+  }
+}
+
+/**
+ * Resolves to null when the queue is full or the deadline passes. Native work cannot be cancelled, so a running job
+ * keeps its slot until it really settles, even after the caller has stopped waiting.
+ */
+function withDecodeSlot(job: () => Promise<string | null>): Promise<string | null> {
+  if (active >= MAX_ACTIVE && waiting.length >= MAX_WAITING) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const start = () => {
+      job()
+        .catch(() => null)
+        .then((result) => {
+          clearTimeout(timer);
+          resolve(result);
+          active--;
+          startNext();
+        });
+    };
+    const timer = setTimeout(() => {
+      const position = waiting.indexOf(start);
+      if (position !== -1) waiting.splice(position, 1);
+      resolve(null);
+    }, DEADLINE_MS);
+    waiting.push(start);
+    startNext();
+  });
+}
+
+async function render(bytes: Buffer, isSvg: boolean): Promise<string> {
+  const png = await sharp(bytes, {
+    limitInputPixels: isSvg ? MAX_TRUSTED_SVG_PIXELS : MAX_REMOTE_PIXELS,
+    failOn: "warning",
+    unlimited: false,
+  })
+    .timeout({ seconds: 1 })
+    // Vector logos are drawn at the target size; raster images are only ever reduced.
+    .resize({ width: OUTPUT_SIZE, height: OUTPUT_SIZE, fit: "inside", withoutEnlargement: !isSvg })
+    .png()
+    .toBuffer();
+  return `data:image/png;base64,${png.toString("base64")}`;
 }
 
 /** Unknown remote bytes never enter an SVG/text/gzip decoder, regardless of declared MIME type. */
 export async function decodeOgImage(bytes: Buffer, trustedSvg = false): Promise<string | null> {
-  const format = rasterFormat(bytes);
-  if (!format && !trustedSvg) return null;
-  const image = sharp(bytes, { limitInputPixels: MAX_PIXELS, failOn: "warning", unlimited: false }).timeout({
-    seconds: 1,
-  });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let expired = false;
-  try {
-    const work = async () => {
-      const metadata = await image.metadata();
-      if (
-        expired ||
-        metadata.format !== (format ?? "svg") ||
-        !metadata.width ||
-        !metadata.height ||
-        metadata.width > MAX_DIMENSION ||
-        metadata.height > MAX_DIMENSION ||
-        metadata.width * metadata.height > MAX_PIXELS ||
-        (metadata.pages ?? 1) !== 1 ||
-        (metadata.pageHeight && metadata.pageHeight !== metadata.height)
-      )
-        return null;
-      const png = await image.png().toBuffer();
-      if (expired) return null;
-      return `data:image/png;base64,${png.toString("base64")}`;
-    };
-    return await Promise.race([
-      work(),
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => {
-          // destroy/libvips timeout are cooperative, not a hard native-work kill; pixel/frame caps remain essential.
-          expired = true;
-          image.destroy();
-          resolve(null);
-        }, 2_000);
-      }),
-    ]);
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-    image.destroy();
-  }
+  if (trustedSvg) return withDecodeSlot(() => render(bytes, true));
+  const image = sanitizeRaster(bytes);
+  if (!image) return null;
+  return withDecodeSlot(() => render(image.bytes, false));
 }

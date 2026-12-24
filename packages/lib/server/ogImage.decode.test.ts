@@ -5,7 +5,7 @@ import process from "node:process";
 import { gzipSync } from "node:zlib";
 import sharp from "sharp";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { WEBAPP_URL } from "../constants";
+import { CAL_URL, WEBAPP_URL } from "../constants";
 import { loadOgImage } from "./ogImage";
 
 const mocks = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn() }));
@@ -24,6 +24,7 @@ describe("bounded OG raster decode and trusted bundled logos", () => {
       resolve("packages/app-store/zoomvideo/static/icon.svg"),
       join(root, "public/app-store/zoomvideo/icon.svg")
     );
+    copyFileSync(resolve("apps/web/public/avatar.svg"), join(root, "public/avatar.svg"));
     const tiny = { create: { width: 2, height: 2, channels: 4 as const, background: "white" } };
     fixtures = {
       png: await sharp(tiny).png().toBuffer(),
@@ -62,6 +63,88 @@ describe("bounded OG raster decode and trusted bundled logos", () => {
     expect(await loadOgImage(input)).toMatch(/^data:image\/png;base64,/);
     expect(mocks.request).not.toHaveBeenCalled();
     expect(mocks.lookup).not.toHaveBeenCalled();
+  });
+  it.each([
+    "/avatar.svg",
+    `${CAL_URL}/avatar.svg`,
+    `${WEBAPP_URL}/avatar.svg`,
+  ])("renders the default avatar from local disk: %s", async (input) => {
+    const output = await loadOgImage(input);
+    expect(output).toMatch(/^data:image\/png;base64,/);
+    const { data, info } = await sharp(Buffer.from(output?.split(",")[1] ?? "", "base64"))
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([512, 512]);
+    const center = (256 * 512 + 256) * info.channels;
+    expect([...data.subarray(center, center + 4)]).toEqual([0x1f, 0x29, 0x37, 255]);
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(mocks.lookup).not.toHaveBeenCalled();
+  });
+  it("uses the local default avatar when the avatar route redirects to it", async () => {
+    mocks.request.mockImplementation(
+      async () => new Response(null, { status: 302, headers: { location: `${WEBAPP_URL}/avatar.svg` } })
+    );
+    expect(await loadOgImage("https://cal.example/api/avatar/missing.png")).toMatch(/^data:image\/png/);
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    "https://attacker.example/avatar.svg",
+    "//attacker.example/avatar.svg",
+    `${WEBAPP_URL}/avatar.svg?x=1`,
+    `${WEBAPP_URL}/avatar.svg#x`,
+    `${WEBAPP_URL}//avatar.svg`,
+    "/x/../avatar.svg",
+    "/%61vatar.svg",
+    "/avatar.SVG",
+    "avatar.svg",
+    "/avatar.svg/",
+  ])("does not treat %s as the default avatar", async (input) => {
+    mocks.request.mockImplementation(async () => new Response(svg));
+    expect(await loadOgImage(input)).toBeNull();
+  });
+  it("does not treat another host's avatar.svg redirect as the default avatar", async () => {
+    mocks.request.mockImplementation(
+      async () => new Response(null, { status: 302, headers: { location: "/avatar.svg" } })
+    );
+    expect(await loadOgImage("https://attacker.example/a.png")).toBeNull();
+  });
+  it("does not fall back to the network when the default avatar is missing", async () => {
+    const file = join(root, "public/avatar.svg");
+    renameSync(file, `${file}.missing`);
+    try {
+      expect(await loadOgImage("/avatar.svg")).toBeNull();
+      expect(mocks.request).not.toHaveBeenCalled();
+    } finally {
+      renameSync(`${file}.missing`, file);
+    }
+  });
+  it.each([
+    [1600, 800, 512, 256],
+    [300, 1200, 128, 512],
+    [40, 30, 40, 30],
+  ])("fits a %ix%i photo into %ix%i without enlarging it", async (width, height, outWidth, outHeight) => {
+    const photo = await sharp({ create: { width, height, channels: 3, background: "teal" } })
+      .jpeg()
+      .toBuffer();
+    mocks.request.mockImplementation(async () => new Response(new Uint8Array(photo)));
+    const output = await loadOgImage("https://avatars.example/a");
+    const metadata = await sharp(Buffer.from(output?.split(",")[1] ?? "", "base64")).metadata();
+    expect([metadata.width, metadata.height]).toEqual([outWidth, outHeight]);
+  });
+  it("keeps a detailed photo small after re-encoding", async () => {
+    // Noise is the worst case for PNG output; a fixed-seed generator keeps the fixture reproducible.
+    const pixels = Buffer.alloc(1600 * 1600 * 3);
+    for (let i = 0, seed = 1; i < pixels.length; i++) {
+      seed = (seed * 48271) % 2147483647;
+      pixels[i] = seed;
+    }
+    const photo = await sharp(pixels, { raw: { width: 1600, height: 1600, channels: 3 } })
+      .jpeg()
+      .toBuffer();
+    mocks.request.mockImplementation(async () => new Response(new Uint8Array(photo)));
+    const output = await loadOgImage("https://avatars.example/a");
+    expect(output).not.toBeNull();
+    expect(output?.length).toBeLessThan(1.5 * 1024 * 1024);
   });
   it.each([
     "https://attacker.example/app-store/zoomvideo/icon.svg",

@@ -1,50 +1,81 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadOgImage } from "./ogImage";
+import sharp from "sharp";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  metadata: vi.fn(),
   toBuffer: vi.fn(),
   timeout: vi.fn(),
+  resize: vi.fn(),
   png: vi.fn(),
-  destroy: vi.fn(),
 }));
 vi.mock("sharp", () => {
-  const pipeline = mocks;
-  mocks.timeout.mockReturnValue(pipeline);
-  mocks.png.mockReturnValue(pipeline);
-  return { default: vi.fn(() => pipeline) };
+  mocks.timeout.mockReturnValue(mocks);
+  mocks.resize.mockReturnValue(mocks);
+  mocks.png.mockReturnValue(mocks);
+  return { default: vi.fn(() => mocks) };
 });
-vi.mock("node:dns/promises", () => ({
-  default: { lookup: vi.fn(async () => [{ address: "93.184.215.14", family: 4 }]) },
-}));
-vi.mock("./pinnedHttp", () => ({
-  requestPinnedImage: vi.fn(async () => new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]))),
-}));
-describe("bounded decoder wait", () => {
-  afterEach(() => {
-    vi.useRealTimers();
+
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+describe("bounded decode queue", () => {
+  let decodeOgImage: typeof import("./boundedImage").decodeOgImage;
+  let finish: ((value: Buffer) => void)[];
+  beforeEach(async () => {
+    vi.resetModules();
     vi.clearAllMocks();
-  });
-  it.each([
-    "metadata",
-    "pixels",
-  ])("bounds stalled %s work without running an expensive payload", async (stage) => {
+    ({ decodeOgImage } = await import("./boundedImage"));
+    finish = [];
+    mocks.toBuffer.mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
     vi.useFakeTimers();
-    mocks.metadata.mockImplementation(() =>
-      stage === "metadata"
-        ? new Promise(() => {})
-        : Promise.resolve({ format: "png", width: 2, height: 2, pages: 1 })
-    );
-    mocks.toBuffer.mockImplementation(() => new Promise(() => {}));
-    let done = false;
-    const result = loadOgImage("https://avatars.example/a").then((value) => {
-      done = true;
-      return value;
-    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("stops waiting for stalled native work after two seconds", async () => {
+    const result = decodeOgImage(png);
     await vi.advanceTimersByTimeAsync(2_001);
-    expect(done).toBe(true);
     expect(await result).toBeNull();
-    expect(mocks.destroy).toHaveBeenCalled();
     expect(mocks.timeout).toHaveBeenCalledWith({ seconds: 1 });
+  });
+
+  it("keeps the slot of an abandoned decode until its native work settles", async () => {
+    const abandoned = [decodeOgImage(png), decodeOgImage(png)];
+    await vi.advanceTimersByTimeAsync(2_001);
+    expect(await Promise.all(abandoned)).toEqual([null, null]);
+
+    const next = decodeOgImage(png);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sharp).toHaveBeenCalledTimes(2);
+    finish[0](Buffer.from("late"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sharp).toHaveBeenCalledTimes(3);
+    finish[2](Buffer.from("ok"));
+    expect(await next).toBe(`data:image/png;base64,${Buffer.from("ok").toString("base64")}`);
+  });
+
+  it("runs two decodes, queues eight and answers the rest with no image at once", async () => {
+    const accepted = Array.from({ length: 10 }, () => decodeOgImage(png));
+    expect(sharp).toHaveBeenCalledTimes(2);
+    expect(await decodeOgImage(png)).toBeNull();
+    for (let i = 0; i < 10; i++) {
+      expect(finish.length).toBeLessThanOrEqual(i + 2);
+      finish[i](Buffer.from("ok"));
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect((await Promise.all(accepted)).every((value) => value?.startsWith("data:image/png"))).toBe(true);
+  });
+
+  it("frees the slot after a failed decode and drops expired queue entries", async () => {
+    mocks.toBuffer.mockRejectedValueOnce(new Error("corrupt"));
+    expect(await decodeOgImage(png)).toBeNull();
+    const all = Array.from({ length: 10 }, () => decodeOgImage(png));
+    await vi.advanceTimersByTimeAsync(2_001);
+    expect((await Promise.all(all)).every((value) => value === null)).toBe(true);
+    finish[0](png);
+    finish[1](png);
+    await vi.advanceTimersByTimeAsync(0);
+    // One failure and two abandoned decodes; the eight expired entries never reached sharp.
+    expect(sharp).toHaveBeenCalledTimes(3);
   });
 });
