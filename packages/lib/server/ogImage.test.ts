@@ -16,6 +16,9 @@ vi.mock("../constants", async (importOriginal) => ({
   },
 }));
 
+const refused = { image: null, outcome: "refused" };
+const unavailable = { image: null, outcome: "unavailable" };
+
 describe("OG remote image boundary", () => {
   const fetchMock = mocks.request;
   let png: Buffer;
@@ -66,7 +69,7 @@ describe("OG remote image boundary", () => {
     });
     await vi.advanceTimersByTimeAsync(5_001);
     expect(finished).toBe(true);
-    expect(await result).toBeNull();
+    expect(await result).toEqual(unavailable);
     vi.clearAllTimers();
   });
 
@@ -75,7 +78,7 @@ describe("OG remote image boundary", () => {
     "http://avatars.example/a.png",
     "/api/avatar/id.png",
   ])("keeps valid public and relative images: %s", async (url) => {
-    expect(await loadOgImage(url)).toMatch(/^data:image\/png;base64,/);
+    expect((await loadOgImage(url)).image).toMatch(/^data:image\/png;base64,/);
     expect(fetchMock).toHaveBeenCalledWith(
       new URL(url, mocks.origin),
       [{ address: "93.184.215.14", family: 4 }],
@@ -100,15 +103,15 @@ describe("OG remote image boundary", () => {
     "http://metadata.google.internal/a",
     "http://localhost/a",
   ])("rejects disallowed URLs before fetch: %s", async (url) => {
-    expect(await loadOgImage(url)).toBeNull();
+    expect(await loadOgImage(url)).toEqual(refused);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("fails closed on mixed/private DNS and on resolution failure", async () => {
     mocks.lookup.mockResolvedValue([{ address: "93.184.215.14" }, { address: "10.0.0.1" }]);
-    expect(await loadOgImage("https://avatars.example/a")).toBeNull();
+    expect(await loadOgImage("https://avatars.example/a")).toEqual(refused);
     mocks.lookup.mockRejectedValue(new Error("DNS failure"));
-    expect(await loadOgImage("https://avatars.example/a")).toBeNull();
+    expect(await loadOgImage("https://avatars.example/a")).toEqual(unavailable);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -121,7 +124,7 @@ describe("OG remote image boundary", () => {
       await mocks.lookup("avatars.example", { all: true });
       return new Response(new Uint8Array(png));
     });
-    expect(await loadOgImage("https://avatars.example/a")).toMatch(/^data:image\/png;base64,/);
+    expect((await loadOgImage("https://avatars.example/a")).image).toMatch(/^data:image\/png;base64,/);
     expect(mocks.lookup).toHaveBeenCalledOnce();
   });
 
@@ -132,7 +135,7 @@ describe("OG remote image boundary", () => {
         headers: { location: "http://169.254.169.254/latest" },
       })
     );
-    expect(await loadOgImage("https://avatars.example/a")).toBeNull();
+    expect((await loadOgImage("https://avatars.example/a")).image).toBeNull();
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
@@ -143,7 +146,7 @@ describe("OG remote image boundary", () => {
         headers: { location: "https://cdn.example/avatar.png" },
       })
     );
-    expect(await loadOgImage("https://avatars.example/a")).toMatch(/^data:image\/png;base64,/);
+    expect((await loadOgImage("https://avatars.example/a")).image).toMatch(/^data:image\/png;base64,/);
     expect(mocks.lookup.mock.calls.map(([hostname]) => hostname)).toEqual(["avatars.example", "cdn.example"]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -152,7 +155,7 @@ describe("OG remote image boundary", () => {
     mocks.origin = "http://localhost:3000";
     vi.stubEnv("NODE_ENV", "development");
     mocks.lookup.mockResolvedValueOnce([{ address: "127.0.0.1", family: 4 }]);
-    expect(await loadOgImage("/api/avatar/id.png")).toMatch(/^data:image\/png;base64,/);
+    expect((await loadOgImage("/api/avatar/id.png")).image).toMatch(/^data:image\/png;base64,/);
     fetchMock.mockClear();
     fetchMock.mockResolvedValueOnce(
       new Response(null, {
@@ -160,17 +163,19 @@ describe("OG remote image boundary", () => {
         headers: { location: "http://localhost:3000/private" },
       })
     );
-    expect(await loadOgImage("https://avatars.example/a")).toBeNull();
+    expect((await loadOgImage("https://avatars.example/a")).image).toBeNull();
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("treats missing, invalid, unreachable or nonimage content as no image", async () => {
-    expect(await loadOgImage(null)).toBeNull();
-    expect(await loadOgImage("http://[")).toBeNull();
+    expect(await loadOgImage(null)).toEqual({ image: null, outcome: "complete" });
+    expect(await loadOgImage("http://[")).toEqual(refused);
     fetchMock.mockRejectedValueOnce(new Error("timeout"));
-    expect(await loadOgImage("https://avatars.example/a")).toBeNull();
+    expect(await loadOgImage("https://avatars.example/a")).toEqual(unavailable);
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect(await loadOgImage("https://avatars.example/a")).toEqual(unavailable);
     fetchMock.mockResolvedValueOnce(new Response("<html>not an image</html>"));
-    expect(await loadOgImage("https://avatars.example/a")).toBeNull();
+    expect(await loadOgImage("https://avatars.example/a")).toEqual(refused);
   });
 
   it("refuses network SVG even when an unknown path looks like an app logo", async () => {
@@ -179,6 +184,6 @@ describe("OG remote image boundary", () => {
         '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red"/></svg>'
       )
     );
-    expect(await loadOgImage("/app-store/icon.svg")).toBeNull();
+    expect((await loadOgImage("/app-store/icon.svg")).image).toBeNull();
   });
 });

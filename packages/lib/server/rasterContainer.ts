@@ -6,9 +6,11 @@ const MAX_DIMENSION = 4096;
 const MAX_JPEG_SCANS = 32;
 /**
  * Lossless WebP may declare one prefix-code group per 4x4 block, and libwebp builds roughly 6 KB of tables for
- * each. A 300 KB file could thereby use hundreds of MB, so lossless data gets a lower limit (512x512 pixels).
+ * each, so a 300 KB file could use hundreds of MB. A group holds five codes of at least four bits, or 2.5 bytes.
+ * Limiting either the blocks (512x512 pixels) or the coded bytes therefore limits the groups to the same number.
  */
-const MAX_LOSSLESS_WEBP_BLOCKS = 128 * 128;
+const MAX_LOSSLESS_WEBP_GROUPS = 128 * 128;
+const MAX_LOSSLESS_WEBP_BYTES = MAX_LOSSLESS_WEBP_GROUPS * 2.5;
 
 export type RasterFormat = "png" | "jpeg" | "webp";
 export type RasterImage = { format: RasterFormat; bytes: Buffer };
@@ -156,8 +158,9 @@ function sanitizeJpeg(input: Buffer): Buffer | null {
   return null;
 }
 
-function losslessWebpAllowed(width: number, height: number): boolean {
-  return Math.ceil(width / 4) * Math.ceil(height / 4) <= MAX_LOSSLESS_WEBP_BLOCKS;
+function losslessWebpAllowed(width: number, height: number, codedBytes: number): boolean {
+  const blocks = Math.ceil(width / 4) * Math.ceil(height / 4);
+  return codedBytes <= MAX_LOSSLESS_WEBP_BYTES || blocks <= MAX_LOSSLESS_WEBP_GROUPS;
 }
 
 function webpBitstreamSize(input: Buffer, type: string, data: number, length: number): number[] | null {
@@ -202,8 +205,8 @@ function sanitizeWebp(input: Buffer): Buffer | null {
         return null;
       if (alpha && type === "VP8L") return null;
       // Alpha method 1 embeds the same lossless coding.
-      const lossless = type === "VP8L" || (alpha && (alpha[8] & 3) === 1);
-      if (lossless && !losslessWebpAllowed(size[0], size[1])) return null;
+      const losslessBytes = type === "VP8L" ? length : alpha && (alpha[8] & 3) === 1 ? alpha.length : 0;
+      if (!losslessWebpAllowed(size[0], size[1], losslessBytes)) return null;
       const parts = [input.subarray(0, 12)];
       if (extended && alpha) {
         extended.fill(0, 8, 12);

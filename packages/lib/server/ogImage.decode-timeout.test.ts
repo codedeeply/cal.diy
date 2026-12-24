@@ -19,6 +19,8 @@ const png = Buffer.from(
   "base64"
 );
 
+const unavailable = { image: null, outcome: "unavailable" };
+
 describe("bounded decode queue", () => {
   let decodeOgImage: typeof import("./boundedImage").decodeOgImage;
   let finish: ((value: Buffer) => void)[];
@@ -35,14 +37,14 @@ describe("bounded decode queue", () => {
   it("stops waiting for stalled native work after two seconds", async () => {
     const result = decodeOgImage(png);
     await vi.advanceTimersByTimeAsync(2_001);
-    expect(await result).toBeNull();
+    expect(await result).toEqual(unavailable);
     expect(mocks.timeout).toHaveBeenCalledWith({ seconds: 1 });
   });
 
   it("keeps the slot of an abandoned decode until its native work settles", async () => {
     const abandoned = [decodeOgImage(png), decodeOgImage(png)];
     await vi.advanceTimersByTimeAsync(2_001);
-    expect(await Promise.all(abandoned)).toEqual([null, null]);
+    expect(await Promise.all(abandoned)).toEqual([unavailable, unavailable]);
 
     const next = decodeOgImage(png);
     await vi.advanceTimersByTimeAsync(1_000);
@@ -51,31 +53,33 @@ describe("bounded decode queue", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(sharp).toHaveBeenCalledTimes(3);
     finish[2](Buffer.from("ok"));
-    expect(await next).toBe(`data:image/png;base64,${Buffer.from("ok").toString("base64")}`);
+    expect((await next).image).toBe(`data:image/png;base64,${Buffer.from("ok").toString("base64")}`);
   });
 
   it("runs two decodes, queues eight and answers the rest with no image at once", async () => {
     const accepted = Array.from({ length: 10 }, () => decodeOgImage(png));
     expect(sharp).toHaveBeenCalledTimes(2);
-    expect(await decodeOgImage(png)).toBeNull();
+    expect(await decodeOgImage(png)).toEqual(unavailable);
     for (let i = 0; i < 10; i++) {
       expect(finish.length).toBeLessThanOrEqual(i + 2);
       finish[i](Buffer.from("ok"));
       await vi.advanceTimersByTimeAsync(0);
     }
-    expect((await Promise.all(accepted)).every((value) => value?.startsWith("data:image/png"))).toBe(true);
+    expect((await Promise.all(accepted)).every((value) => value.outcome === "complete")).toBe(true);
   });
 
   it("frees the slot after a failed decode and drops expired queue entries", async () => {
     mocks.toBuffer.mockRejectedValueOnce(new Error("corrupt"));
-    expect(await decodeOgImage(png)).toBeNull();
+    expect(await decodeOgImage(png)).toEqual({ image: null, outcome: "refused" });
+    mocks.toBuffer.mockRejectedValueOnce(new Error("timeout: 40% complete"));
+    expect(await decodeOgImage(png)).toEqual(unavailable);
     const all = Array.from({ length: 10 }, () => decodeOgImage(png));
     await vi.advanceTimersByTimeAsync(2_001);
-    expect((await Promise.all(all)).every((value) => value === null)).toBe(true);
+    expect((await Promise.all(all)).every((value) => value.outcome === "unavailable")).toBe(true);
     finish[0](png);
     finish[1](png);
     await vi.advanceTimersByTimeAsync(0);
-    // One failure and two abandoned decodes; the eight expired entries never reached sharp.
-    expect(sharp).toHaveBeenCalledTimes(3);
+    // Two failures and two abandoned decodes; the eight expired entries never reached sharp.
+    expect(sharp).toHaveBeenCalledTimes(4);
   });
 });

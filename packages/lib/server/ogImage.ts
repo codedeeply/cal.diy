@@ -6,6 +6,7 @@ import { WEBAPP_URL } from "../constants";
 import { isBlockedHostname, isPrivateIP } from "../ssrfProtection";
 import { decodeOgImage } from "./boundedImage";
 import { isDefaultAvatarRedirect, readBundledImage } from "./bundledImage";
+import { ImageTooLargeError, type OgImageResult, REFUSED, UNAVAILABLE } from "./ogImageResult";
 import { requestPinnedImage } from "./pinnedHttp";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -37,62 +38,60 @@ async function permitted(url: URL, allowDevelopmentOrigin: boolean): Promise<Loo
     url.origin === new URL(WEBAPP_URL).origin &&
     ["localhost", "127.0.0.1", "::1"].includes(hostname);
   if (!developmentLoopback && isBlockedHostname(hostname)) return null;
-  try {
-    const family = isIP(hostname);
-    const addresses = family ? [{ address: hostname, family }] : await dns.lookup(hostname, { all: true });
-    const allowed =
-      addresses.length > 0 &&
-      addresses.every(
-        ({ address }) =>
-          !isPrivateIP(address) || (developmentLoopback && ["127.0.0.1", "::1"].includes(address))
-      );
-    return allowed ? addresses : null;
-  } catch {
-    return null;
-  }
+  const family = isIP(hostname);
+  // A failed lookup rejects: unlike a refused address, it may succeed later.
+  const addresses = family ? [{ address: hostname, family }] : await dns.lookup(hostname, { all: true });
+  const allowed =
+    addresses.length > 0 &&
+    addresses.every(
+      ({ address }) =>
+        !isPrivateIP(address) || (developmentLoopback && ["127.0.0.1", "::1"].includes(address))
+    );
+  return allowed ? addresses : null;
 }
 
-async function loadBundledImage(input: string): Promise<{ image: string | null } | undefined> {
+async function loadBundledImage(input: string): Promise<OgImageResult | undefined> {
   const bundled = await readBundledImage(input);
   if (!bundled) return undefined;
-  return { image: bundled.bytes && (await decodeOgImage(bundled.bytes, bundled.svg)) };
+  return bundled.bytes ? decodeOgImage(bundled.bytes, bundled.svg) : UNAVAILABLE;
 }
 
 /** Fetch here so ImageResponse never receives an unvalidated remote image URL. */
-export async function loadOgImage(input: string | null | undefined): Promise<string | null> {
-  if (!input) return null;
+export async function loadOgImage(input: string | null | undefined): Promise<OgImageResult> {
+  if (!input) return { image: null, outcome: "complete" };
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(new Error("OG image network deadline exceeded")), 5_000);
   const { signal } = controller;
   try {
     const bundled = await loadBundledImage(input);
-    if (bundled) return bundled.image;
+    if (bundled) return bundled;
+    if (!URL.canParse(input, WEBAPP_URL)) return REFUSED;
     let url = new URL(input, WEBAPP_URL);
     // Noncanonical/absolute SVG-looking URLs are not identifiers for bundled assets.
-    if (url.pathname.toLowerCase().endsWith(".svg")) return null;
+    if (url.pathname.toLowerCase().endsWith(".svg")) return REFUSED;
     const allowDevelopmentOrigin =
       process.env.NODE_ENV === "development" && url.origin === new URL(WEBAPP_URL).origin;
     for (let hop = 0; hop <= 5; hop++) {
       signal.throwIfAborted();
       const addresses = await withinDeadline(permitted(url, allowDevelopmentOrigin), signal);
-      if (!addresses) return null;
+      if (!addresses) return REFUSED;
       signal.throwIfAborted();
       const response = await withinDeadline(requestPinnedImage(url, addresses, signal), signal);
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         await response.body?.cancel();
         const location = response.headers.get("location");
-        if (!location) return null;
-        if (isDefaultAvatarRedirect(location)) return (await loadBundledImage(location))?.image ?? null;
+        if (!location) return UNAVAILABLE;
+        if (isDefaultAvatarRedirect(location)) return (await loadBundledImage(location)) ?? UNAVAILABLE;
         url = new URL(location, url);
         continue;
       }
       if (!response.ok || !response.body) {
         await response.body?.cancel();
-        return null;
+        return UNAVAILABLE;
       }
       if (response.headers.get("content-type")?.toLowerCase().includes("svg")) {
         await response.body.cancel();
-        return null;
+        return REFUSED;
       }
       const reader = response.body.getReader();
       const chunks: Uint8Array[] = [];
@@ -102,7 +101,7 @@ export async function loadOgImage(input: string | null | undefined): Promise<str
           const { done, value } = await withinDeadline(reader.read(), signal);
           if (done) break;
           size += value.byteLength;
-          if (size > MAX_IMAGE_BYTES) return null;
+          if (size > MAX_IMAGE_BYTES) return REFUSED;
           chunks.push(value);
         }
       } finally {
@@ -111,10 +110,11 @@ export async function loadOgImage(input: string | null | undefined): Promise<str
       clearTimeout(deadline);
       return await decodeOgImage(Buffer.concat(chunks));
     }
-  } catch {
-    // Missing, invalid or unreachable images use the existing text-only rendering.
+  } catch (error) {
+    // The preview is drawn without the image in either case.
+    return error instanceof ImageTooLargeError ? REFUSED : UNAVAILABLE;
   } finally {
     clearTimeout(deadline);
   }
-  return null;
+  return REFUSED;
 }

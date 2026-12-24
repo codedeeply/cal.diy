@@ -21,5 +21,9 @@ const result = await decodeOgImage(Buffer.concat(chunks), trusted === "trusted")
 await new Promise((resolve) => setTimeout(resolve, 500));
 clearInterval(guard);
 process.stdout.write(
-  JSON.stringify({ decoded: result !== null, beforeKb: before, peakKb: process.resourceUsage().maxRSS })
+  JSON.stringify({
+    decoded: result.outcome === "complete",
+    beforeKb: before,
+    peakKb: process.resourceUsage().maxRSS,
+  })
 );

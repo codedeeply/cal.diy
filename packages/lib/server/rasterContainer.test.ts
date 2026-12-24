@@ -146,10 +146,16 @@ describe("raster container sanitizer", () => {
       expect(sanitizeRaster(bytes)).toBeNull();
   });
 
-  it("limits lossless WebP to 512x512 but not lossy WebP", async () => {
-    const lossless = (size: number) => create(size, size).webp({ lossless: true }).toBuffer();
-    expect(sanitizeRaster(await lossless(512))).not.toBeNull();
-    expect(sanitizeRaster(await lossless(513))).toBeNull();
+  it("limits lossless WebP over 512x512 to 40 KiB of coded data but not lossy WebP", async () => {
+    const noise = (size: number) =>
+      sharp({
+        create: { width: size, height: size, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 40 } },
+      })
+        .webp({ lossless: true })
+        .toBuffer();
+    expect(sanitizeRaster(await noise(512))).not.toBeNull();
+    expect(sanitizeRaster(await noise(513))).toBeNull();
+    expect(sanitizeRaster(await create(2048, 2048).webp({ lossless: true }).toBuffer())).not.toBeNull();
     expect(sanitizeRaster(await create(1024, 1024).removeAlpha().webp().toBuffer())).not.toBeNull();
   });
 

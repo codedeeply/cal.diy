@@ -3,6 +3,7 @@ import http, { type ClientRequest, type IncomingMessage } from "node:http";
 import https, { type RequestOptions } from "node:https";
 import { isIP, type TcpNetConnectOpts } from "node:net";
 import { checkServerIdentity } from "node:tls";
+import { ImageTooLargeError } from "./ogImageResult";
 
 /** Internal transport: addresses must come from the caller's per-hop policy check. */
 export function requestPinnedImage(
@@ -81,7 +82,7 @@ export function requestPinnedImage(
         if (settled) return;
         size += chunk.byteLength;
         if (size > 10 * 1024 * 1024) {
-          fail(new Error("OG image exceeds size limit"));
+          fail(new ImageTooLargeError("OG image exceeds size limit"));
           return;
         }
         chunks.push(chunk);

@@ -55,12 +55,12 @@ describe("every bundled app-store logo", () => {
 
   it.each(UNSUPPORTED)("falls back to no image for %s", async (logo) => {
     expect(logos).toContain(logo);
-    expect(await loadOgImage(logo)).toBeNull();
+    expect((await loadOgImage(logo)).image).toBeNull();
   });
 
   it.each(logos.filter((logo) => !UNSUPPORTED.includes(logo)))("renders %s", async (logo) => {
     expect(existsSync(join(root, "public", logo))).toBe(true);
-    const output = await loadOgImage(logo);
+    const output = (await loadOgImage(logo)).image;
     expect(output).toMatch(/^data:image\/png;base64,/);
     const image = sharp(Buffer.from(output?.split(",")[1] ?? "", "base64"));
     const { channels } = await image.stats();

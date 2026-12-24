@@ -63,7 +63,9 @@ describe("remote image transport always settles safely", () => {
       timer = setTimeout(() => resolve("unsettled"), 100);
     });
     try {
-      expect(await Promise.race([loadOgImage("https://avatars.example/a"), deadline])).toBeNull();
+      expect(await Promise.race([loadOgImage("https://avatars.example/a"), deadline])).toMatchObject({
+        image: null,
+      });
       expect(thrown).toEqual([]);
     } finally {
       clearTimeout(timer);

@@ -122,6 +122,36 @@ may be at most 1 MiB. A missing local file gives no image, not a network request
 `copy-app-store-static.js` and the Dockerfile already place these files in the
 standalone image. Any failure renders the preview without that image.
 
+### Drawing on Node.js
+
+`next/og` draws with Sharp on Node.js and with a bundled engine on Edge. Sharp
+rejects an SVG logo drawn at 0x0, which is what `next/og` makes of a size given
+as a string. All sizes in `OgImages.tsx` are therefore numbers. The route finishes
+drawing before it answers, so a failure is an uncached 500, not a broken download.
+Two previews are drawn at once and 32 wait, per server process; further requests
+get an uncached 503. Without this limit, 100 simultaneous app previews stopped the
+server in a 2 GB Linux container. With it, 13 rounds of 200 did not; the server
+levelled off at 1.9 GB, starting from 0.5 GB, so 2 GB leaves little room under
+such load.
+`route.render.test.ts` draws all three real templates with nothing in the drawing
+path mocked.
+
+`next/og` refuses to load images from `localhost`, `.local` names and private IP
+literals, on Edge as well. Previews therefore need a site URL with an ordinary
+hostname, as before this change.
+
+### Caching
+
+| Result | Cache-Control | Reason |
+| --- | --- | --- |
+| Everything requested is present, or no image was requested | One year, immutable | The URL carries the template version |
+| Image refused: disallowed address, unsupported or malformed file, over a limit | `public, max-age=86400` | The same input is refused again, so repeating a download of up to 10 MiB is wasteful. The owner may still replace the file behind the same address, so not a year |
+| Image or font unavailable: queue full, timeout, failed DNS lookup or connection, unsuccessful status, unreadable local file | `no-store` | The next request may succeed |
+
+Only complete previews carry an ETag, because it names the template version and
+not the picture. `next/og` does not report a failed load of the fixed background,
+so that case cannot be told apart and keeps long caching, as before.
+
 ### Network rules
 
 - HTTP(S) only, without embedded credentials.
@@ -154,11 +184,14 @@ never decoded from a remote source, whatever their MIME type.
 Limits, none of which depends on a timeout:
 
 - 4 megapixels and 4096 px per side for remote images.
-- 512x512 px for lossless WebP and for lossy WebP with losslessly coded alpha.
-  Such a file can declare one code table per 4x4 block, which costs far more
-  memory than its pixels.
+- Losslessly coded WebP data, whether the picture or only its transparency, must
+  be at most 512x512 px or at most 40 KiB. Such data can declare one group of code
+  tables per 4x4 block, which costs far more memory than the pixels. A group takes
+  at least 2.5 bytes, so both limits allow the same 16,384 groups. Ordinary
+  cut-out photos over 512 px pass; one with a very detailed transparency mask,
+  or a large lossless photo, gets no image.
 - Two decodes at once and eight waiting, per server process. Further requests
-  get no image immediately.
+  get no image immediately, and that answer is not cached.
 - Output fits within 512x512 px. Photos are never enlarged.
 
 Bundled SVGs may declare up to 4096x4096 px, but are drawn directly at 512 px.
@@ -180,6 +213,8 @@ Peak resident memory of a disposable child process on macOS arm64 with Node
 | 1x1 PNG, 0.93 MB, 130 compressed iTXt chunks | 2,542 MB | 104 MB |
 | Same with zTXt | 2,542 MB | 106 MB |
 | Lossless WebP, 0.30 MB, 65,536 code groups | 472 MB | 104 MB, refused |
+| Lossless WebP, 512 px, 16,384 code groups, the largest accepted | not measured | 196 MB |
+| Transparent WebP, 1440 px, 37 KB, 8,100 code groups | not measured | 161 MB |
 | WebP with 9 MB of XMP | 170 MB | 122 MB |
 | JPEG with 9 MB of ICC data | 149 MB | 122 MB |
 | Ordinary 4-megapixel progressive JPEG | 155 MB | 140 MB |

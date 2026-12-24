@@ -86,7 +86,7 @@ describe("connection-pinned OG transport", () => {
     mocks.lookup
       .mockResolvedValueOnce([{ address: "93.184.215.14", family: 4 }])
       .mockResolvedValue([{ address: "127.0.0.1", family: 4 }]);
-    expect(await loadOgImage("https://avatars.example/a")).toMatch(/^data:image\/png;base64,/);
+    expect((await loadOgImage("https://avatars.example/a")).image).toMatch(/^data:image\/png;base64,/);
     expect(mocks.lookup).toHaveBeenCalledOnce();
     expect(connections).toEqual([[{ address: "93.184.215.14", family: 4 }]]);
     expect(global.fetch).not.toHaveBeenCalled();
@@ -94,7 +94,7 @@ describe("connection-pinned OG transport", () => {
 
   it.each(["2606:4700:4700::1111", "::ffff:93.184.215.14"])("pins validated IPv6 %s", async (address) => {
     mocks.lookup.mockResolvedValue([{ address, family: 6 }]);
-    expect(await loadOgImage("https://avatars.example/a")).toMatch(/^data:image\/png;base64,/);
+    expect((await loadOgImage("https://avatars.example/a")).image).toMatch(/^data:image\/png;base64,/);
     expect(connections).toEqual([[{ address, family: 6 }]]);
   });
 
@@ -105,7 +105,7 @@ describe("connection-pinned OG transport", () => {
     "fc00::1",
   ])("rejects private IPv6 %s before connection", async (address) => {
     mocks.lookup.mockResolvedValue([{ address, family: 6 }]);
-    expect(await loadOgImage("https://avatars.example/a")).toBeNull();
+    expect((await loadOgImage("https://avatars.example/a")).image).toBeNull();
     expect(mocks.request).not.toHaveBeenCalled();
   });
 
@@ -114,12 +114,12 @@ describe("connection-pinned OG transport", () => {
       { address: "93.184.215.14", family: 4 },
       { address: "::1", family: 6 },
     ]);
-    expect(await loadOgImage("https://avatars.example/a")).toBeNull();
+    expect((await loadOgImage("https://avatars.example/a")).image).toBeNull();
     expect(mocks.request).not.toHaveBeenCalled();
   });
 
   it("preserves Host, SNI and native TLS hostname checks, not the pinned IP", async () => {
-    expect(await loadOgImage("https://avatars.example:8443/a?token=test")).toMatch(
+    expect((await loadOgImage("https://avatars.example:8443/a?token=test")).image).toMatch(
       /^data:image\/png;base64,/
     );
     const [url, options] = mocks.request.mock.calls[0] as [URL, RequestOptions];
@@ -144,7 +144,7 @@ describe("connection-pinned OG transport", () => {
     mocks.lookup
       .mockResolvedValueOnce([{ address: "93.184.215.14", family: 4 }])
       .mockResolvedValueOnce([{ address: "2606:4700:4700::1111", family: 6 }]);
-    expect(await loadOgImage("https://avatars.example/a")).toMatch(/^data:image\/png;base64,/);
+    expect((await loadOgImage("https://avatars.example/a")).image).toMatch(/^data:image\/png;base64,/);
     expect(connections).toEqual([
       [{ address: "93.184.215.14", family: 4 }],
       [{ address: "2606:4700:4700::1111", family: 6 }],
@@ -154,17 +154,17 @@ describe("connection-pinned OG transport", () => {
 
   it("does not connect to a private redirect destination", async () => {
     statuses = [302];
-    expect(await loadOgImage("https://avatars.example/a")).toBeNull();
+    expect((await loadOgImage("https://avatars.example/a")).image).toBeNull();
     expect(mocks.request).toHaveBeenCalledOnce();
   });
 
   it("limits redirect chains and response bytes", async () => {
     statuses = [302, 302, 302, 302, 302, 302];
     redirect = "/again";
-    expect(await loadOgImage("https://avatars.example/a")).toBeNull();
+    expect((await loadOgImage("https://avatars.example/a")).image).toBeNull();
     expect(mocks.request).toHaveBeenCalledTimes(6);
     statuses = [200];
     oversized = true;
-    expect(await loadOgImage("https://avatars.example/a")).toBeNull();
+    expect(await loadOgImage("https://avatars.example/a")).toEqual({ image: null, outcome: "refused" });
   });
 });
