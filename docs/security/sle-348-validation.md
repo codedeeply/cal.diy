@@ -156,6 +156,7 @@ the fix. Main was not separately scanned during this work.
 | AVIF output | Next 15 kept original AVIF bytes; Next 16 returned WebP at width=2 | Both patched branches return WebP; actual format and width=2 checked. AVIF decoding, resizing, and SVG rejection remain exercised |
 | Axios exact version | Exact declarations/install/lock 1.20.0 | Exact 1.21.0; prototype-pollution and depth regressions unchanged |
 | Trigger and brace pins | Trigger 4.5.4; exact brace versions 1.1.20/2.1.6/5.0.11 | Trigger 4.5.9; exact 1.1.21/2.1.7/5.0.12, plus new transitive 5.1.6; existing bounded expansion, source-order, minimatch, and compatibility assertions remain |
+| Native image-helper pins | Exact Sharp 0.35.4, libvips 8.18.6, libheif 1.23.2 | Exact installed Sharp 0.35.5, libvips 8.18.7, libheif 1.23.5; all 19 decode, resize, orientation, SVG, HEVC/AVIF distinction, truncation, and invalid-input tests retained |
 
 Brace 5.1.6 was checked against **all ten** npm brace-expansion advisories
 returned by GitHub: semver range matching found none applicable. In particular
@@ -189,3 +190,104 @@ without live database servers. Unit tests do not establish those integrations.
 Intermittent postinstall PLATFORM_PERMISSION export errors occurred during some
 graph changes; unchanged install retries succeeded. They are not labeled
 pre-existing without a clean-base reproduction.
+
+## Foundation run 51524268773 and follow-up
+
+| Required check | Result | Cause |
+| --- | --- | --- |
+| Foundation secrets | PASS | No secret-scan failure |
+| Foundation CodeQL | PASS | SARIF has no js/xss or js/request-forgery findings; both source and publication verdicts pass |
+| Foundation quality | FAIL | Three stale native image-library version assertions, unrelated to the 28 dependency findings; install, fixture checks, forced types, lint, and baseline fixtures pass |
+| Foundation artifact | FAIL | Stops at the known dependency gate; build, maintenance execution, runtime checks, SBOM generation, and scans completed |
+| Foundation eligibility | FAIL | Correctly propagates quality/artifact failures |
+
+Quality's full unit run passed 4,238 tests, with three failures all in
+`packages/lib/server/imageUtils.test.ts`; 47 tests were skipped and three were
+todo. The real-database booking integration step did not run after that failure.
+The stale assertions are corrected independently, without removing any behavior
+test. The corrected image suite and relevant local unit suites pass.
+
+CodeQL's earlier source-review concerns above describe the initial run, not
+current findings: **neither js/xss nor js/request-forgery remains in PR 81's
+completed SARIF**. No dismissal or suppression caused that result.
+
+### Candidate runner has additional latent image blockers
+
+Because the shell exits at the dependency gate, the runner-image and maintenance
+publication gates were not evaluated by the job. Independently applying the
+unchanged inherited-image predicate to its existing Trivy report identifies the
+ten known Nodemailer/WebSocket findings plus these **six additional findings**:
+
+| Runtime package | Version | Severity | Advisory |
+| --- | --- | --- | --- |
+| libssl3t64 | 3.5.10-1~deb13u1 | UNKNOWN | CVE-2026-120664 |
+| openssl | 3.5.10-1~deb13u1 | UNKNOWN | CVE-2026-120664 |
+| openssl-provider-legacy | 3.5.10-1~deb13u1 | UNKNOWN | CVE-2026-120664 |
+| nanoid | 4.0.2 | HIGH | CVE-2026-67213 |
+| nanoid | 4.0.2 | HIGH | CVE-2026-67214 |
+| nanoid | 4.0.2 | HIGH | CVE-2026-73086 |
+
+These are not part of the 28 lockfile findings. They must not be hidden by calling
+the whole release blocked *only* by those 28. They are reported, not approved.
+
+## Staging reachability: presence is not exploitability
+
+User-supplied read-only evidence identifies the older live staging image as
+`sha256:5a95a7464d7246e46256dd5ae2bf2e45c7ee1bdfa2b8ebdbcb73d04acdce9656`,
+tag `caldiy-2026.10.1-rc.2-stg`. It is not PR 81 and has no revision label.
+The following counts concern the 28 known lockfile findings only:
+
+| Category | Findings | Evidence and limitation |
+| --- | --- | --- |
+| Standalone package absent from live image search | 18 tar findings | No tar, node-gyp, npm, or cacache package folders found. The search excluded unreadable directories and cannot detect bundled code; this is not proof that all tar code is absent |
+| Present but feature proved disabled/unconfigured | 0 | Missing SMTP or Salesforce variables is insufficient evidence |
+| Present; deployment exploitability unknown | 10 | Nodemailer 9.1.1 and websocket-driver 0.7.5, plus Faye, are installed; Salesforce database credentials and mail runtime/file configuration were not inspected |
+
+**Confirmed exploitable in live staging: zero established, not zero risk.**
+All 28 remain unproven for actual exploitation: the two mail sinks are
+source-reachable on sending attempts, eight WebSocket findings need integration
+and protocol-path evidence, and the eighteen tar findings lack a complete
+bundled-code inventory/version determination.
+
+Without EMAIL_SERVER, EMAIL_SERVER_HOST, or RESEND_API_KEY, current
+`packages/lib/serverConfig.ts:50–54` chooses **sendmail**, using
+`/usr/sbin/sendmail`; it does not disable mail. The sendmail transport computes
+the message envelope/address parsing before spawning that binary. Thus a
+missing mail server or even a missing binary does not prove the address-parser
+vulnerabilities unreachable. Booking emails and verification emails call
+Nodemailer; end-to-end attacker-input constraints were not proven sufficient
+to trigger or prevent either finding. No large malicious inputs were run.
+
+Current `start-standalone.sh` does not explicitly source settings files; it
+executes Next's server. Next/runtime environment-file loading and the older
+image's exact startup implementation were not verified, so environment names
+alone are not treated as complete configuration.
+
+### PR 81 candidate image evidence
+
+The completed artifact job's runner SBOM and Trivy report contain Nodemailer
+9.1.1 and websocket-driver 0.7.5, with all ten corresponding findings. Trivy
+does not inventory standalone npm tar 7.5.21 in the runner; the maintenance
+image does contain tar 7.5.21 and all eighteen findings.
+
+However, **Syft also identifies version-UNKNOWN npm tar at
+`/calcom/node_modules/next/dist/compiled/tar/package.json` in the runner**.
+This is distinct from Debian's `tar` executable. The bundled package omits a
+version, and Trivy does not attach the lockfile tar advisories to it. Local
+Next source references that bundle from `dist/lib/download-swc.js`; no public
+archive-processing route was found, but its complete runtime reachability and
+upstream tar version were not established. Therefore PR 81 must not be described
+as completely tar-free, nor may all eighteen tar findings be declared irrelevant
+to staging solely from Trivy's absence of a versioned package.
+
+### Recommendation and rough scope, requiring user approval
+
+| Package | Recommendation | Rough upgrade scope |
+| --- | --- | --- |
+| tar | Larger, supported migration; no exception recommended on incomplete reachability evidence | 1–3 engineering days: root resolution/lockfile, two node-gyp version patches or major upgrades, SQLite extraction helper, retained tar security tests, native rebuild fixtures; also identify Next's bundled tar |
+| nodemailer | Upgrade and migrate transport typing, rather than approve an exception; sendmail fallback leaves parser paths relevant | 2–4 hours for two manifests, transport narrowing/types, MIME/auth/email regressions and scan; select a currently patched 10.x, not blindly the earlier trial minimum |
+| websocket-driver | Upgrade with explicit user approval to retire draft-75/76; preserve modern-Faye integration and oversized-frame protections | 4–8 hours for resolution/lockfile, explicit legacy-rejection tests, Faye/Salesforce client coverage; confirm actual staging integration use |
+
+No time-limited exception is added or requested by this branch. If the user
+chooses one despite unknown reachability, it requires their separate explicit
+approval, scope, owner, and expiry.
