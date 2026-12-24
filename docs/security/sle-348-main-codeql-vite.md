@@ -1,0 +1,93 @@
+# SLE-348: full-main CodeQL follow-up and Vite
+
+Base: `eaa67195d9a66a31682251503608deff07ef469c` (PR 81 merge).
+Work is isolated in `fix/sle-348-main-codeql-vite`.
+No gate, inventory, exception, publish hash, or deployment changes.
+
+## Why the PR passed and main failed
+
+| Run | Revision | Analysis | Results | Source gate |
+| --- | --- | --- | --- | --- |
+| 36296830666, previous main | a33c81317e | Full; CodeQL CLI 2.27.1 | 113 | Pass |
+| 51551736086, final PR 81 | 67d4ebc664 | Diff-informed; CLI 2.27.7 | 49 | Pass |
+| 51606232011, merged main | eaa67195d9 | Full; CLI 2.27.7 | 115 | Fail |
+
+This is confirmed by downloaded logs, not inferred from the event name:
+
+- PR log: `Computing PR diff ranges...`, `Persisted 88 diff range(s) across
+  29 file(s)`, and `database run-queries` with
+  `--extension-packs=codeql-action/pr-diff-range`.
+- Merged and previous main logs: `Not performing diff-informed analysis because
+  we are not analyzing a pull request` and `No precomputed diff ranges found`.
+- The same pinned action resolves different CLI bundles over time. Comparing the
+  old and new full reports is not a controlled comparison of query versions.
+- Running the unchanged, consumable inherited predicate with a fresh inventory
+  per report finds zero unapproved source findings in the previous-main and PR
+  reports, and the four below in merged main. Reusing one predicate across
+  reports would consume inventory entries and produce an invalid comparison.
+
+The source gate throws on its **first** unapproved finding; the reported
+polynomial-redos error does not mean it is the only blocker. The publication
+verdict separately says `BLOCKED (js/request-forgery)`, with HIGH=69/CRITICAL=1.
+Inherited source acceptance is not a clean publication verdict.
+
+## Every unapproved source finding in merged-main SARIF
+
+All locations below refer to the unmodified merge revision.
+SARIF levels are warning; security scores supply HIGH/CRITICAL classification.
+
+| Rule / severity | Sink | Data flow | Assessment / action |
+| --- | --- | --- | --- |
+| js/polynomial-redos, HIGH 7.5 | packages/lib/getValidRhfFieldName.ts:4 | getBookingFields.ts:34 input -> field definitions at :63 -> getFieldIdentifier.ts:3–4 -> getValidRhfFieldName -> trailing `/-+$/` | Real quadratic retry on long internal dash runs. Replace with reverse scan; preserve UTF-16 replacement and system-name behavior. Long-run and equivalence regressions added. |
+| js/xss, HIGH 7.8 | packages/lib/OgImages.tsx:219 | OG route.tsx:74 meetingImage query -> :69 schema -> :82 profile.image -> Meeting:181 -> attendees:188 -> avatars:193–198 -> img src:219 | Appears false positive for HTML XSS: this JSX is consumed by ImageResponse and returned as image/png at route.tsx:79–95, not served as HTML. No suppression or cosmetic sanitizer. Remote-image fetching is a separate real policy concern; needs user decision. |
+| js/request-forgery, CRITICAL 9.1 | packages/app-store/basecamp3/api/projectMutation.ts:53–61 | req.body at :26 -> z.string projectId -> parsed.data at :33 -> interpolated URL at :54 -> fetch | Origin is fixed HTTPS 3.basecampapi.com; arbitrary input cannot directly replace it. Path/query manipulation and default-follow redirects remain concerns. No unproven general SSRF bypass claim. See decision below. |
+| js/remote-property-injection, HIGH 7.5 | packages/embeds/embed-core/src/lib/utils.ts:46 | embed.ts:1512–1513 URLSearchParams entries -> duplicate-key dictionary; second path embedStore.ts:46 location query -> :55 comparison -> utils.ts:62 -> dictionary assignment | Real hostile-key behavior: hasOwnProperty can be replaced and __proto__ invokes inherited behavior. Use null-prototype dictionary and own descriptor lookup; retain duplicate values, including special keys, as data. Tests cover these cases. |
+
+These four findings are **absent from the previous-main SARIF**, so they are
+newly reported findings, not previously approved instances. However, `git diff
+a33c81317e eaa67195d9 --` for all four sink files and the OG route is empty:
+**PR 81 introduced none of their source code**. The prior report used an older
+CLI/query bundle. Absence from that report is not proof the old code was safe;
+this evidence does not isolate which query/model change caused each new flow.
+The PR report also has none of these four findings, under its diff scope.
+
+## Decisions deliberately not implemented
+
+Existing `packages/lib/ssrfProtection.ts` provides sync/async URL validators.
+It permits private HTTP targets for self-hosted deployments, accepts image data
+URLs, fails open on DNS lookup failure, and does not pin the resolved address to
+fetch or validate redirect hops. Applying it to a fixed Basecamp URL would not
+solve path manipulation or redirect policy, and is not a substitute for a fix.
+
+Recommended Basecamp follow-up: constrain account/project IDs to their intended
+decimal identifier grammar and reject redirects (or validate each hop against
+an explicit Basecamp allowlist). The current schema accepts arbitrary strings
+and fetch follows redirects. Tightening those is an observable behavior change;
+under the user's instruction, it is reported for approval, not silently made.
+No network exploit or live Basecamp request was performed.
+
+For OG images, recommend a separately approved remote-image policy using the
+existing protection infrastructure, including redirect handling and production
+configuration, rather than changing JSX merely to evade the XSS query.
+Until decided, the full source gate can remain blocked by these two findings.
+
+## Five critical Dependabot Vite alerts
+
+Open alerts 810–814 all concern GHSA-p4f5-76q4-ffq7, affected >=4.0.0 <6.4.6.
+All five requested manifests declare 6.4.2; **6.4.6 is a same-major patch**.
+The second implementation commit updates only those five manifests and lockfile.
+Actual resolution from each workspace's createRequire is checked as 6.4.6.
+
+Requested package builds, not publication/prepack/deployment:
+
+| Workspace | Local build |
+| --- | --- |
+| @calcom/embed-core | build succeeds |
+| @calcom/embed-snippet | build succeeds |
+| @calcom/embed-react | Vite bundle succeeds; stock build stops because offline npx cannot download undeclared shx. Equivalent copyFileSync of Cal.es.js to Cal.es.mjs plus the original declaration command both succeed; no new dependency added. |
+| @calcom/platform-libraries | build succeeds |
+| @calcom/atoms | build-npm succeeds; no publish command run |
+
+Full validation and branch-dispatch results are reported in the draft PR rather
+than asserting a full-analysis success from a diff-informed PR check.
+No CodeRabbit review is requested unless all required checks pass.
