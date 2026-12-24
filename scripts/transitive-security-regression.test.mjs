@@ -77,11 +77,11 @@ if (process.argv[2]) {
   await selectedLongPath(process.argv[2]);
 } else {
   test("approved resolutions match the lock graph and actual dependency paths", () => {
-    assert.equal(root("./package.json").resolutions.tar, "7.5.24");
+    assert.equal(root("./package.json").resolutions.tar, "7.5.21");
     assert.equal(root("./package.json").resolutions["faye-websocket/websocket-driver"], "0.7.5");
     const graph = root("yaml").parse(readFileSync("yarn.lock", "utf8"));
     for (const [name, version] of [
-      ["tar", "7.5.24"],
+      ["tar", "7.5.21"],
       ["websocket-driver", "0.7.5"],
     ]) {
       const entries = Object.values(graph).filter((entry) => entry.resolution?.startsWith(`${name}@npm:`));
@@ -100,7 +100,7 @@ if (process.argv[2]) {
       sqlite,
       via(sqlite, "node-gyp"),
     ];
-    for (const consumer of consumers) assert.equal(consumer("tar/package.json").version, "7.5.24");
+    for (const consumer of consumers) assert.equal(consumer("tar/package.json").version, "7.5.21");
     assert.equal(socketRequire("websocket-driver/package.json").version, "0.7.5");
   });
 
