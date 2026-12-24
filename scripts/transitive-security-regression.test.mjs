@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -78,11 +79,11 @@ if (process.argv[2]) {
 } else {
   test("approved resolutions match the lock graph and actual dependency paths", () => {
     assert.equal(root("./package.json").resolutions.tar, "7.5.21");
-    assert.equal(root("./package.json").resolutions["faye-websocket/websocket-driver"], "0.7.5");
+    assert.equal(root("./package.json").resolutions["faye-websocket/websocket-driver"], "0.8.3");
     const graph = root("yaml").parse(readFileSync("yarn.lock", "utf8"));
     for (const [name, version] of [
       ["tar", "7.5.21"],
-      ["websocket-driver", "0.7.5"],
+      ["websocket-driver", "0.8.3"],
     ]) {
       const entries = Object.values(graph).filter((entry) => entry.resolution?.startsWith(`${name}@npm:`));
       assert.equal(entries.length, 1);
@@ -101,7 +102,7 @@ if (process.argv[2]) {
       via(sqlite, "node-gyp"),
     ];
     for (const consumer of consumers) assert.equal(consumer("tar/package.json").version, "7.5.21");
-    assert.equal(socketRequire("websocket-driver/package.json").version, "0.7.5");
+    assert.equal(socketRequire("websocket-driver/package.json").version, "0.8.3");
   });
 
   test("tar retains normal gzip creation, selected listing and async/sync extraction", async () => {
@@ -166,29 +167,27 @@ if (process.argv[2]) {
   }
 
   for (const draft of [75, 76]) {
-    const open = () => {
+    const rejected = () => {
       const headers = draft === 76 ? { "sec-websocket-key1": "12 34", "sec-websocket-key2": "56 78" } : {};
       const driver = Driver.http(request(headers), { maxLength: 1024 });
-      driver.start();
-      if (draft === 76) driver.io.write(Buffer.alloc(8));
-      assert.equal(driver.getState(), "open");
-      assert.equal(driver.version, `hixie-${draft}`);
+      assert.equal(driver.start(), false);
+      assert.equal(driver.getState(), "closed");
       return driver;
     };
-    test(`WebSocket draft ${draft} preserves normal text frames`, () => {
-      const driver = open();
+    test(`retired WebSocket draft ${draft} is rejected before text frames can be accepted`, () => {
+      const driver = rejected();
       const messages = [];
       driver.on("message", (event) => messages.push(event.data));
       driver.io.write(Buffer.from([0, 0x6f, 0x6b, 0xff]));
-      assert.deepEqual(messages, ["ok"]);
-      driver.close();
+      assert.deepEqual(messages, []);
+      assert.equal(driver.getState(), "closed");
     });
-    test(`WebSocket draft ${draft} rejects an oversized length header before a body arrives`, () => {
-      const driver = open();
+    test(`retired WebSocket draft ${draft} stays rejected for an oversized length header`, () => {
+      const driver = rejected();
       const messages = [];
       driver.on("message", (event) => messages.push(event.data));
       driver.io.write(Buffer.from([0x80, 0xff]));
-      assert.equal(driver.getState(), "open");
+      assert.equal(driver.getState(), "closed");
       driver.io.write(Buffer.from([0xff]));
       assert.equal(driver.getState(), "closed");
       assert.deepEqual(messages, []);
@@ -219,6 +218,42 @@ if (process.argv[2]) {
       client.close();
       await closed;
       assert.equal(client.getState(), "closed");
+    }
+  );
+
+  test(
+    "actual Faye WebSocket consumers connect and echo modern text/binary over loopback",
+    { timeout: 5000 },
+    async () => {
+      const WebSocket = faye("faye-websocket");
+      const server = createServer();
+      const sockets = new Set();
+      server.on("connection", (socket) => {
+        sockets.add(socket);
+        socket.on("close", () => sockets.delete(socket));
+      });
+      server.on("upgrade", (request, socket, head) => {
+        const peer = new WebSocket(request, socket, head);
+        peer.on("message", (event) => peer.send(event.data));
+      });
+      await new Promise((done) => server.listen(0, "127.0.0.1", done));
+      const client = new WebSocket.Client(`ws://127.0.0.1:${server.address().port}/synthetic`);
+      try {
+        await once(client, "open");
+        let received = once(client, "message");
+        client.send("synthetic");
+        assert.equal((await received)[0].data, "synthetic");
+        received = once(client, "message");
+        client.send(Buffer.from([1, 2, 3]));
+        assert.deepEqual((await received)[0].data, Buffer.from([1, 2, 3]));
+        const closed = once(client, "close");
+        client.close();
+        await closed;
+      } finally {
+        client.close();
+        for (const socket of sockets) socket.destroy();
+        await new Promise((done) => server.close(done));
+      }
     }
   );
 
