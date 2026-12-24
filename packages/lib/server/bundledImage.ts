@@ -1,4 +1,5 @@
-import { lstat, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { appStoreMetadata } from "@calcom/app-store/apps.metadata.generated";
@@ -40,14 +41,22 @@ export async function readBundledImage(
   const asset = findBundledImage(input);
   if (!asset) return undefined;
   try {
-    let file = join(process.cwd(), "public");
-    for (const segment of asset.relative.split("/")) {
-      file = join(file, segment);
-      if ((await lstat(file)).isSymbolicLink()) throw new Error("Linked bundled image");
+    const segments = asset.relative.split("/");
+    const name = segments.pop() ?? "";
+    let directory = join(process.cwd(), "public");
+    for (const segment of segments) {
+      directory = join(directory, segment);
+      if ((await lstat(directory)).isSymbolicLink()) throw new Error("Linked bundled image");
     }
-    const info = await lstat(file);
-    if (!info.isFile() || info.size > 1024 * 1024) throw new Error("Invalid bundled image");
-    return { bytes: await readFile(file), svg: asset.svg };
+    // One handle for the check and the read, so the file cannot be swapped in between.
+    const handle = await open(join(directory, name), constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > 1024 * 1024) throw new Error("Invalid bundled image");
+      return { bytes: await handle.readFile(), svg: asset.svg };
+    } finally {
+      await handle.close();
+    }
   } catch {
     // A missing standalone asset must not turn into a network SVG fetch.
     return { bytes: null, svg: asset.svg };
