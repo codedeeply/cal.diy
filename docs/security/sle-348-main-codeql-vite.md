@@ -166,7 +166,9 @@ so that case cannot be told apart and keeps long caching, as before.
   unavailable. A started lookup cannot be cancelled, so it keeps its slot until it
   ends. By default Node runs two at once for the whole server: measured on Linux,
   two stalled hostnames held up an unrelated lookup for ten seconds, one did not.
-  While one is stalled, previews can miss other remote pictures.
+  While a lookup is stalled, other previews can miss their remote pictures. That
+  lasts as long as such requests keep coming, not just for one lookup, because the
+  next stalled hostname can take the slot. This route has no per-visitor rate limit.
 - One five-second deadline covers DNS, redirects and body. The body limit is
   10 MiB. Invalid statuses and failed connections settle as "no image".
 - Only `NODE_ENV=development` may load from the configured loopback origin, and
