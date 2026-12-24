@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 const baselinePath = ".github/sle-119/inherited-baseline.json";
 // Pinning the approved inventory in code makes any edit to it a reviewable gate change.
-const baselineHash = "9fec7e33793fbd5bf0ecb54f7307652966a0e7dc3394960e8271bb96ef0b0f82";
+const baselineHash = "ecf1ea2b0caafad085359fe7bddf44bb01e24923f755306ef63c42fc621e9b9b";
 const kinds = ["gitleaks", "codeql", "dependencies", "image"];
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const key = (...parts) => JSON.stringify(parts);

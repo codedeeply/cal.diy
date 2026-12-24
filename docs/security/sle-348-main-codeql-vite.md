@@ -2,7 +2,9 @@
 
 Base: `eaa67195d9a66a31682251503608deff07ef469c` (PR 81 merge).
 Work is isolated in `fix/sle-348-main-codeql-vite`.
-No gate, inventory, exception, publish hash, or deployment changes.
+The source-merge inventory gained two approved findings and its pinned hash was
+updated to match; see "Remaining CodeQL findings and gates". No publication gate,
+exception, publish hash or deployment changes.
 
 ## Why the PR passed and main failed
 
@@ -237,12 +239,32 @@ working. This is covered by unit tests only; no live server was contacted.
 
 ## Remaining CodeQL findings and gates
 
-Two `js/request-forgery` findings remain, in `packages/lib/server/pinnedHttp.ts`
-and `packages/app-store/basecamp3/lib/request.ts`. Both are the guarded request
-call itself. They are neither suppressed nor dismissed, and the full source gate
-and publication gate stay blocked by them.
+Two `js/request-forgery` findings remain, each at the guarded request call itself:
 
-The gates read raw SARIF, so a dismissal on GitHub would not change them. The only
-source-gate mechanism is the hash-pinned inherited baseline, which has no expiry.
-The publication gate accepts no exception for CRITICAL findings. No alert,
-baseline, exception, gate or publish hash was changed here.
+| File | Fingerprint | Why it is accepted |
+| --- | --- | --- |
+| `packages/lib/server/pinnedHttp.ts` | `acc69f7448469ee1:1` | Loading a picture from a caller-supplied address is the feature. Only validated public addresses are reachable, on every redirect; see "Network rules" |
+| `packages/app-store/basecamp3/lib/request.ts` | `ea685aaae6befeab:1` | The host is fixed, IDs must be decimal and redirects are refused; see "Basecamp" |
+
+CodeQL does not recognize these checks, so no further code change would clear them
+without removing the feature.
+
+**Approval.** The user approved both on 2026-12-24 ("Yes, accept both and merge").
+Exactly these two identities were added to `codeql.findings` in
+`.github/sle-119/inherited-baseline.json`, and `baselineHash` in
+`scripts/foundation-baseline.mjs` was updated to match. No other entry changed. The
+file's own approval and evidence fields describe the original inventory, not these
+two; the evidence here is the full analysis in run 51659044501.
+
+**Remaining risk.** A stranger can make the server send a simple GET request to a
+public site of their choice through the preview route. The request carries no
+cookies or credentials, and the answer is only used if it is an acceptable image.
+
+**Scope.** Each identity is accepted once. A second instance, or a finding with a
+different fingerprint, is refused again. The approval has no expiry, because the
+inventory has none, so it stays until someone removes it.
+
+**Publication stays blocked.** The publication gate ignores this inventory and
+accepts no exception for CRITICAL findings, so it still reports
+`BLOCKED (js/request-forgery; js/request-forgery)`. No alert was dismissed, and
+GitHub's own CodeQL check does not read the inventory.
