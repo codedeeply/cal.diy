@@ -15,6 +15,23 @@ import {
 
 describe("isPrivateIP", () => {
   it.each([
+    "64:ff9b::a00:1",
+    "64:ff9b:1::a00:1",
+    "64:ff9b::808:808",
+    "2002:0a00:0001::",
+    "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+    "::10.0.0.1",
+    "::8.8.8.8",
+    "fec0::1",
+    "ff02::1",
+    "224.0.0.1",
+    "239.255.255.255",
+    "255.255.255.255",
+    "::ffff:224.0.0.1",
+  ])("rejects nonglobal or transition destination %s", (ip) => {
+    expect(isPrivateIP(ip)).toBe(true);
+  });
+  it.each([
     "127.0.0.1",
     "10.0.0.1",
     "172.16.0.1",
@@ -184,6 +201,7 @@ describe("Self-hosted environment behavior", () => {
     expect(validateSelfHosted("http://192.168.1.1/webhook").isValid).toBe(true);
     expect(validateSelfHosted("http://10.0.0.1/webhook").isValid).toBe(true);
     expect(validateSelfHosted("http://172.16.0.1/webhook").isValid).toBe(true);
+    expect(validateSelfHosted("http://[fd00::1]/caldav").isValid).toBe(true);
   });
 
   it("allows HTTP URLs for self-hosted", async () => {

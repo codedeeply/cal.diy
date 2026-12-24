@@ -1,7 +1,8 @@
 import dns from "node:dns/promises";
-import ipaddr from "ipaddr.js";
+import process from "node:process";
 import { IS_SELF_HOSTED } from "@calcom/lib/constants";
 import logger from "@calcom/lib/logger";
+import ipaddr from "ipaddr.js";
 
 const log: ReturnType<typeof logger.getSubLogger> = logger.getSubLogger({ prefix: ["ssrf-protection"] });
 
@@ -11,17 +12,6 @@ const log: ReturnType<typeof logger.getSubLogger> = logger.getSubLogger({ prefix
  * Use when fetching user-controlled URLs (logos, avatars, webhooks) to prevent
  * access to internal networks and cloud metadata services
  */
-
-const BLOCKED_IP_RANGES: readonly string[] = [
-  "unspecified", // 0.0.0.0/8, ::/128
-  "loopback", // 127.0.0.0/8, ::1/128
-  "private", // 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
-  "linkLocal", // 169.254.0.0/16, fe80::/10
-  "uniqueLocal", // fc00::/7
-  "carrierGradeNat", // 100.64.0.0/10 (RFC 6598)
-  "reserved", // Documentation ranges (RFC 5737), etc.
-  "benchmarking", // 198.18.0.0/15 (RFC 2544)
-] as const;
 
 // Cloud metadata endpoints (blocked even on self-hosted)
 const CLOUD_METADATA_ENDPOINTS: string[] = [
@@ -72,12 +62,19 @@ export function isPrivateIP(ip: string): boolean {
     if (addr.kind() === "ipv6") {
       const ipv6 = addr as ipaddr.IPv6;
       if (ipv6.isIPv4MappedAddress()) {
+        // ipaddr normalizes legacy ::a.b.c.d into mapped form; reject that original compatible syntax.
+        if (cleanIp.includes(".")) {
+          const prefix = cleanIp.slice(0, cleanIp.lastIndexOf(":") + 1);
+          if (!ipaddr.IPv6.parse(`${prefix}0:0`).isIPv4MappedAddress()) return true;
+        }
         const ipv4 = ipv6.toIPv4Address();
-        return BLOCKED_IP_RANGES.includes(ipv4.range());
+        return ipv4.range() !== "unicast";
       }
+      // Only native global-unicast IPv6; transition/translation ranges can conceal other destinations.
+      return ipv6.range() !== "unicast" || !ipv6.match(ipaddr.IPv6.parse("2000::"), 3);
     }
 
-    return BLOCKED_IP_RANGES.includes(addr.range());
+    return addr.range() !== "unicast";
   } catch {
     // If parsing fails, treat as blocked for safety
     return true;
