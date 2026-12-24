@@ -272,3 +272,23 @@ location and expiry that can green both gates under the present limits.
 No alert, baseline, gate, suppression or policy state is changed. Any surviving
 finding is reported with its exact location, input flow, controls, tests and
 residual risk for the user's decision, not automatically dispositioned.
+
+## Independent robustness review: item 2 STOP condition
+
+A legitimate tracked source needs SVG: zoomvideo/_metadata.ts:11 declares
+logo="icon.svg"; the app-store `[slug]` page passes app metadata's logo through
+generateAppMetadata -> constructAppImage -> this route's logoUrl -> loadOgImage.
+Other app-store icons use the same path. The existing tiny-SVG regression
+explicitly verifies supported SVG app logos. Refusing all user-selected SVG
+URLs would break that legitimate path, so item 2 is stopped as instructed.
+No resource-exhaustion SVG was rendered and no 4.2 GiB/166-second reproduction
+was attempted.
+
+No decoder change is claimed for this item: the missing explicit pixel/page/
+decode-time limits remain unresolved, including raster limits pending the
+item's decision. ImageResponse receives the PNG output rather than those
+original remote bytes; the original bytes are passed to Sharp in loadOgImage.
+The separate avatar route also calls the existing SVG-to-PNG imageUtils helper
+for stored SVG avatars, outside this item's changed path. A broader bounded
+decoder design or a trusted/pre-rendered SVG asset path needs user approval
+before proceeding. CI success must not be treated as resolving this known risk.
