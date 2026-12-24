@@ -67,3 +67,24 @@ test("jsdom and HAST consumers parse and serialize HTML with parse5 8", async ()
   const tree = raw({ type: "root", children: [{ type: "raw", value: "<p>synthetic</p>" }] });
   assert.equal(tree.children[0].tagName, "p");
 });
+
+test("mssql loads tedious 20 and constructs a connection pool without contacting a server", async () => {
+  assert.equal(root("./package.json").resolutions.tedious, "20.4.1");
+  const jackson = via(web, "@boxyhq/saml-jackson");
+  const sql = jackson("mssql");
+  const mssql = via(jackson, "mssql");
+  assert.equal(mssql("tedious/package.json").version, "20.4.1");
+  const { Connection, Request, TYPES } = mssql("tedious");
+  const connection = new Connection({
+    server: "127.0.0.1",
+    authentication: { type: "default", options: { userName: "synthetic", password: "synthetic" } },
+    options: { encrypt: true },
+  });
+  const request = new Request("SELECT @fixture", () => {});
+  request.addParameter("fixture", TYPES.NVarChar, "synthetic");
+  assert.equal(request.parameters[0].value, "synthetic");
+  connection.close();
+  const pool = new sql.ConnectionPool({ server: "127.0.0.1", options: { encrypt: true } });
+  assert.equal(pool.connected, false);
+  await pool.close();
+});

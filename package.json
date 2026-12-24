@@ -167,6 +167,7 @@
     "toml": "5.0.1",
     "@graphql-tools/utils": "12.0.2",
     "parse5": "8.1.1",
+    "tedious": "20.4.1",
     "node-forge": "1.4.1",
     "picomatch@3.0.1": "3.0.2",
     "picomatch@^2.0.4": "2.3.2",
