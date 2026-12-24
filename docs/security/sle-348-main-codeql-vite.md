@@ -315,3 +315,56 @@ reachability is not claimed from these unit tests.
 The earlier statement that userId-only Basecamp selection was sufficient is
 superseded by item 5: user ownership alone did not select the correct app type.
 No gate/baseline/hash, alert, dependency, schema or deployment state is changed.
+
+## Item 2 resolved under the subsequent trusted-asset decision
+
+This supersedes the earlier STOP, not the historical evidence for stopping.
+SVG permission is now attached to an exact canonical identifier from the
+checked-in appStoreMetadata logo entries, never to a parsed hostname or an
+arbitrary app-store-looking URL. Only exact `/app-store/...` and its legacy
+`/api/app-store/...` alias select a known local logo. Query/fragment strings,
+traversal, percent encoding and absolute/other-host URLs do not match that map.
+No request Host header is consulted. Selected bytes are read only from the
+fixed local public/app-store tree, with symlink and 1 MiB file checks. Missing
+bundled files return no image; there is no network fallback for trusted SVG.
+
+Standalone availability is supported by existing build rules, without a new
+copy step or dependency: copy-app-store-static.js copies package static assets
+to apps/web/public/app-store; Dockerfile runs it before Next build and copies
+the complete public directory into the runner (lines 59, 79, 116).
+Next's generated standalone server changes cwd to its apps/web directory
+(installed next/dist/build/utils.js:1199–1202), matching the fixed local root.
+Tests simulate that standalone directory and read the real Zoom icon.svg.
+They also prove a missing file does not cause a network request. No deployed
+environment was contacted.
+
+Remote content must have PNG, JPEG or WebP magic bytes before entering Sharp,
+and Sharp's reported format must match that sniffed format. SVG MIME types
+are refused independently. Thus plain/disguised SVG, XML declarations,
+whitespace, comments, BOM, UTF-16 and gzip SVG never enter a remote SVG decoder;
+unknown formats (including GIF/AVIF/TIFF) also fall back. A .svg URL that is
+not an exact known local identifier is rejected without network loading.
+
+Every selected local/remote image goes through the same decoder:
+limitInputPixels=4,194,304, maximum width/height=4096, exactly one page/frame,
+metadata checked before pixel output, and PNG output only. Trusted SVG is the
+only extra input format. Native libvips processing has a one-second cooperative
+timeout; a two-second JS deadline ends waiting and destroys the pipeline.
+**This is not a hard native-work kill**: native work can outlive the wait.
+The tight pixel/dimension/frame/input-byte limits therefore remain the primary
+resource bounds. No claim of a strict RSS cap or preemptive native termination
+is made.
+
+The route still hands only bounded PNG data to Meeting/App/VisualBlur, not the
+remote bytes or URL; ImageResponse cannot refetch those original bytes.
+Operator-configured font/background/Cal-logo assets are separate fixed inputs.
+The separate stored-avatar conversion path noted above is not changed.
+Meeting/app cache versions are advanced to v3 for the changed policy.
+
+Failing-first tests cover the old remote SVG acceptance, unbounded wait and
+oversized raster behavior. Passing tests cover real local SVG, missing local
+asset, remote and same-origin lookalike SVG URLs, canonical-path tricks,
+SVG MIME, whitespace/BOM/XML/UTF-16/gzip disguise, a bounded ~17 MB raw
+oversized PNG fixture, actual two-frame WebP, and normal PNG/JPEG/WebP.
+Timeout tests use stalled mocks and fake time, not expensive native payloads.
+No resource-exhaustion SVG was rendered.

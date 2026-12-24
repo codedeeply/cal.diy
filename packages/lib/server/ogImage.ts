@@ -2,9 +2,10 @@ import type { LookupAddress } from "node:dns";
 import dns from "node:dns/promises";
 import { isIP } from "node:net";
 import process from "node:process";
-import sharp from "sharp";
 import { WEBAPP_URL } from "../constants";
 import { isBlockedHostname, isPrivateIP } from "../ssrfProtection";
+import { decodeOgImage } from "./boundedImage";
+import { readBundledAppLogo } from "./bundledAppLogo";
 import { requestPinnedImage } from "./pinnedHttp";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -58,7 +59,11 @@ export async function loadOgImage(input: string | null | undefined): Promise<str
   const deadline = setTimeout(() => controller.abort(new Error("OG image network deadline exceeded")), 5_000);
   const { signal } = controller;
   try {
+    const bundled = await readBundledAppLogo(input);
+    if (bundled) return bundled.bytes ? await decodeOgImage(bundled.bytes, bundled.svg) : null;
     let url = new URL(input, WEBAPP_URL);
+    // Noncanonical/absolute SVG-looking URLs are not identifiers for bundled assets.
+    if (url.pathname.toLowerCase().endsWith(".svg")) return null;
     const allowDevelopmentOrigin =
       process.env.NODE_ENV === "development" && url.origin === new URL(WEBAPP_URL).origin;
     for (let hop = 0; hop <= 5; hop++) {
@@ -78,6 +83,10 @@ export async function loadOgImage(input: string | null | undefined): Promise<str
         await response.body?.cancel();
         return null;
       }
+      if (response.headers.get("content-type")?.toLowerCase().includes("svg")) {
+        await response.body.cancel();
+        return null;
+      }
       const reader = response.body.getReader();
       const chunks: Uint8Array[] = [];
       let size = 0;
@@ -93,9 +102,7 @@ export async function loadOgImage(input: string | null | undefined): Promise<str
         await reader.cancel();
       }
       clearTimeout(deadline);
-      // Decode to pixels so SVG references cannot cause secondary network fetches in the renderer.
-      const png = await sharp(Buffer.concat(chunks)).png().toBuffer();
-      return `data:image/png;base64,${png.toString("base64")}`;
+      return await decodeOgImage(Buffer.concat(chunks));
     }
   } catch {
     // Missing, invalid or unreachable images use the existing text-only rendering.

@@ -173,12 +173,12 @@ describe("OG remote image boundary", () => {
     expect(await loadOgImage("https://avatars.example/a")).toBeNull();
   });
 
-  it("rasterizes legitimate SVG app logos without passing remote URLs to the renderer", async () => {
+  it("refuses network SVG even when an unknown path looks like an app logo", async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(
         '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red"/></svg>'
       )
     );
-    expect(await loadOgImage("/app-store/icon.svg")).toMatch(/^data:image\/png;base64,/);
+    expect(await loadOgImage("/app-store/icon.svg")).toBeNull();
   });
 });
