@@ -7,10 +7,10 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const workspaces = {
-  "apps/web": "16.4.5",
-  "apps/docs": "15.5.28",
-  "packages/platform/examples/base": "16.4.5",
-  "example-apps/credential-sync": "15.5.28",
+  "apps/web": "16.5.2",
+  "apps/docs": "15.5.31",
+  "packages/platform/examples/base": "16.5.2",
+  "example-apps/credential-sync": "15.5.31",
 };
 
 async function checkWorkspace(workspace) {
@@ -21,7 +21,7 @@ async function checkWorkspace(workspace) {
   assert.equal(require("next/package.json").version, version);
   const nextRequire = createRequire(require.resolve("next/package.json"));
   const sharp = nextRequire("sharp");
-  assert.equal(sharp.versions.sharp, "0.35.5");
+  assert.equal(sharp.versions.sharp, "0.35.6");
   const { imageOptimizer } = require("next/dist/server/image-optimizer");
   const source = { create: { width: 4, height: 4, channels: 3, background: "#123456" } };
   const png = await sharp(source).png().toBuffer();
