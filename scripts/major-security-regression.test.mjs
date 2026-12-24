@@ -53,3 +53,17 @@ test("GraphQL schema and codegen consumers load with utils 12 and execute a mapp
   assert.ok(root("@graphql-codegen/cli").generate);
   assert.ok(root("@graphql-tools/schema").makeExecutableSchema);
 });
+
+test("jsdom and HAST consumers parse and serialize HTML with parse5 8", async () => {
+  assert.equal(root("./package.json").resolutions.parse5, "8.1.1");
+  const { JSDOM } = root("jsdom");
+  const dom = new JSDOM("<main><p>synthetic &amp; safe</p></main>");
+  assert.equal(dom.window.document.querySelector("p").textContent, "synthetic & safe");
+  assert.match(dom.serialize(), /synthetic &amp; safe/);
+  dom.window.close();
+  const { fromHtml } = await import(root.resolve("hast-util-from-html"));
+  const { raw } = await import(root.resolve("hast-util-raw"));
+  assert.equal(fromHtml("<p>synthetic</p>", { fragment: true }).children[0].tagName, "p");
+  const tree = raw({ type: "root", children: [{ type: "raw", value: "<p>synthetic</p>" }] });
+  assert.equal(tree.children[0].tagName, "p");
+});
