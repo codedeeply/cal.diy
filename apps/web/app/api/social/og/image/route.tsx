@@ -1,12 +1,12 @@
+import { WEBAPP_URL } from "@calcom/lib/constants";
+import { App, Generic, getOGImageVersion, Meeting } from "@calcom/lib/OgImages";
+import { loadOgImage } from "@calcom/lib/server/ogImage";
 import { ImageResponse } from "next/og";
 import type { NextRequest } from "next/server";
 import type { SatoriOptions } from "satori";
-import { z, ZodError } from "zod";
+import { ZodError, z } from "zod";
 
-import { Meeting, App, Generic, getOGImageVersion } from "@calcom/lib/OgImages";
-import { WEBAPP_URL } from "@calcom/lib/constants";
-
-export const runtime = "edge";
+export const runtime = "nodejs";
 
 const meetingSchema = z.object({
   imageType: z.literal("meeting"),
@@ -76,10 +76,11 @@ async function handler(req: NextRequest) {
           });
 
           const etag = await getOGImageVersion("meeting");
+          const image = await loadOgImage(meetingImage);
           const img = new ImageResponse(
             <Meeting
               title={title}
-              profile={{ name: meetingProfileName, image: meetingImage }}
+              profile={{ name: meetingProfileName, image }}
               users={names.map((name, index) => ({ name, username: usernames[index] }))}
             />,
             ogConfig
@@ -127,8 +128,15 @@ async function handler(req: NextRequest) {
           const svgHash = SVG_HASHES[slug] ?? undefined;
 
           const etag = await getOGImageVersion("app", { svgHash });
+          const image = await loadOgImage(logoUrl);
           const img = new ImageResponse(
-            <App name={name} description={description} slug={slug} logoUrl={logoUrl} />,
+            <App
+              name={name}
+              description={description}
+              slug={slug}
+              logoUrl={image ?? ""}
+              disableLogoBlur={logoUrl.includes("dark")}
+            />,
             ogConfig
           );
 

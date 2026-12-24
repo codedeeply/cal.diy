@@ -1,8 +1,7 @@
-import { NextRequest } from "next/server";
-import { describe, expect, test, vi, beforeEach } from "vitest";
-
 import { getOGImageVersion } from "@calcom/lib/OgImages";
-
+import { loadOgImage } from "@calcom/lib/server/ogImage";
+import { NextRequest } from "next/server";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { GET } from "../route";
 
 vi.mock("next/og", () => ({
@@ -17,6 +16,7 @@ vi.mock("next/og", () => ({
     };
   }),
 }));
+vi.mock("@calcom/lib/server/ogImage", () => ({ loadOgImage: vi.fn() }));
 
 vi.mock("@calcom/lib/OgImages", async (importOriginal) => {
   return await importOriginal();
@@ -43,10 +43,34 @@ function createNextRequest(url: string): NextRequest {
 describe("GET /api/social/og/image", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(loadOgImage).mockResolvedValue(null);
 
-    vi.mocked(global.fetch).mockResolvedValue({
-      arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(8)),
-    } as any);
+    vi.mocked(global.fetch).mockImplementation(async () => new Response(new Uint8Array(8)));
+  });
+
+  test("invalid meeting images fall back without a route error", async () => {
+    const response = await GET(
+      createNextRequest(
+        "http://example.com/api/social/og/image?type=meeting&title=Test&meetingProfileName=John&meetingImage=http://127.0.0.1/a"
+      )
+    );
+    expect(response.status).toBe(200);
+    expect(loadOgImage).toHaveBeenCalledWith("http://127.0.0.1/a");
+    const { ImageResponse } = await import("next/og");
+    expect(vi.mocked(ImageResponse).mock.calls[0][0]).toMatchObject({
+      props: { profile: { name: "John", image: null } },
+    });
+  });
+
+  test("invalid app logos fall back without a route error", async () => {
+    const response = await GET(
+      createNextRequest(
+        "http://example.com/api/social/og/image?type=app&name=Test&description=Test&slug=test&logoUrl=file:///etc/passwd"
+      )
+    );
+    expect(response.status).toBe(200);
+    const { ImageResponse } = await import("next/og");
+    expect(vi.mocked(ImageResponse).mock.calls[0][0]).toMatchObject({ props: { logoUrl: "" } });
   });
 
   describe("Validation errors (400 Bad Request)", () => {

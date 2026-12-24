@@ -1,0 +1,79 @@
+import dns from "node:dns/promises";
+import { isIP } from "node:net";
+import process from "node:process";
+import sharp from "sharp";
+import { WEBAPP_URL } from "../constants";
+import { isBlockedHostname, isPrivateIP } from "../ssrfProtection";
+
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+async function permitted(url: URL, allowDevelopmentOrigin: boolean): Promise<boolean> {
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return false;
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  // Only the explicitly configured development loopback origin is exempt, not redirect targets from public URLs.
+  if (
+    allowDevelopmentOrigin &&
+    url.origin === new URL(WEBAPP_URL).origin &&
+    ["localhost", "127.0.0.1", "::1"].includes(hostname)
+  ) {
+    return true;
+  }
+  if (isBlockedHostname(hostname)) return false;
+  if (isIP(hostname)) return !isPrivateIP(hostname);
+  try {
+    const addresses = await dns.lookup(hostname, { all: true });
+    return addresses.length > 0 && addresses.every(({ address }) => !isPrivateIP(address));
+  } catch {
+    return false;
+  }
+}
+
+/** Fetch here so ImageResponse never receives an unvalidated remote image URL. */
+export async function loadOgImage(input: string | null | undefined): Promise<string | null> {
+  if (!input) return null;
+  try {
+    let url = new URL(input, WEBAPP_URL);
+    const allowDevelopmentOrigin =
+      process.env.NODE_ENV === "development" && url.origin === new URL(WEBAPP_URL).origin;
+    for (let hop = 0; hop <= 5; hop++) {
+      if (!(await permitted(url, allowDevelopmentOrigin))) return null;
+      // DNS is checked fail-closed above, but fetch resolves again: DNS rebinding remains a deployment limit.
+      const response = await fetch(url.href, {
+        redirect: "manual",
+        credentials: "omit",
+        signal: AbortSignal.timeout(5_000),
+      });
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        await response.body?.cancel();
+        const location = response.headers.get("location");
+        if (!location) return null;
+        url = new URL(location, url);
+        continue;
+      }
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        return null;
+      }
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > MAX_IMAGE_BYTES) return null;
+          chunks.push(value);
+        }
+      } finally {
+        await reader.cancel();
+      }
+      // Decode to pixels so SVG references cannot cause secondary network fetches in the renderer.
+      const png = await sharp(Buffer.concat(chunks)).png().toBuffer();
+      return `data:image/png;base64,${png.toString("base64")}`;
+    }
+  } catch {
+    // Missing, invalid or unreachable images use the existing text-only rendering.
+  }
+  return null;
+}

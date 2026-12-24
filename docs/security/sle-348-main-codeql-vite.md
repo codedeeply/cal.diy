@@ -112,3 +112,61 @@ callback, refresh and CalendarService operations, use redirect:error and reject
 3xx responses. No file-download integration is present or changed.
 Tests cover valid input, traversal, encoded slash, query/fragment, wrong type,
 trailing newline, stored identifiers and redirect failure without mutation.
+
+## Approved follow-up 2: OG image boundary
+
+Caller/fetch inventory (tracked source):
+
+- `constructMeetingImage` has one production caller, app/_utils.tsx's
+  generateMeetingMetadata. Its callers are the `[user]` profile page
+  (profile.image) and `[user]/[type]` event page (eventData.profile.image).
+  Names/usernames only supply text; this renderer does not fetch user avatars
+  from those usernames. `meetingImage` also remains a public query parameter.
+- `constructAppImage` is called by generateAppMetadata, from the app-store
+  `[slug]` page's app metadata logo. `logoUrl` is also a public query parameter.
+  The logo feeds both the icon and blur backgrounds.
+- Meeting/App are rendered by this OG route. Before the fix, Next ImageResponse
+  (Satori) fetched their remote img/CSS URLs implicitly, including redirects.
+  Generic images have no user-selected image. Fonts, page backgrounds and the
+  Cal logo use fixed paths on configured WEBAPP_URL, not query image inputs.
+  ScreenshotImageProps is only a type, not an additional fetching component.
+- Real sources include same-origin `/api/avatar/{uuid}.png`, relative app-store
+  SVGs, `/user/avatar.png` rewrites, saved external avatar URLs, and
+  eu.ui-avatars.com placeholders from getPlaceholderAvatar. Avatar-not-found
+  redirects and public CDN redirects must keep working.
+
+The route now parses both image inputs and prefetches them through loadOgImage,
+using existing isBlockedHostname/isPrivateIP helpers independently of the
+self-hosted bypass. Only HTTP(S), no embedded credentials; all resolved DNS
+addresses must be public, with resolution failures rejected. Every redirect
+hop is manually rechecked (five redirects maximum), including relative hops.
+The exact configured loopback origin is allowed only in NODE_ENV=development
+and only for requests initially targeting that origin; public redirects cannot
+enter it. Public same-origin, relative, signed-query, external/CDN and SVG URLs
+remain supported. No known tracked production caller requires a forbidden
+scheme, credential-bearing URL or private destination.
+
+Image fetching is moved out of ImageResponse: validated bytes are decoded with
+the already-installed Sharp and supplied as PNG data, including the app's blur
+background. This prevents secondary SVG references from becoming renderer
+network requests. Failures render without the user image, not an HTTP error.
+Fixed font/background/logo paths remain operator-controlled assets.
+The route changes Edge -> Node.js to use DNS and existing native Sharp;
+no new dependency is added. Meeting/app asset versions change to invalidate
+existing cached outputs; layout styles are unchanged.
+
+Sources that now fall back: arbitrary private/loopback/link-local/metadata URLs
+(including production origins that resolve privately), credential URLs, data/
+file/other schemes, unresolved hosts, unsafe/overlong redirect chains, unreadable
+or nonimage responses, responses over 10 MiB, and images rejected by Sharp.
+Only the explicit development-origin exception above permits loopback.
+No identified legitimate tracked source depends on those rejected forms.
+This does not certify arbitrary operator-provided private-host configurations.
+
+DNS rebinding limit: DNS is checked fail-closed for every hop, but fetch resolves
+again for the connection. An attacker changing DNS between checks can still
+reach a different address; egress controls remain necessary for complete
+protection. The check is not described as address-pinned DNS protection.
+Tests cover URL forms, address classes, DNS failure/mixed answers, redirect
+revalidation, public/relative/dev images, real SVG-to-PNG decode, and route-level
+no-image fallback.
