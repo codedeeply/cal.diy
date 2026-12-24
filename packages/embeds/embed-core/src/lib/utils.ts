@@ -26,16 +26,15 @@ export const getErrorString = ({
  * NOTE: This is a duplicate of the function in @calcom/lib/hooks/useRouterQuery.ts. It has to be here because embed is published to npm and shouldn't refer to any private package
  */
 export function fromEntriesWithDuplicateKeys(entries: IterableIterator<[string, string]> | null) {
-  const result: Record<string, string | string[]> = {};
+  // Query keys must not invoke inherited setters or replace hasOwnProperty.
+  const result: Record<string, string | string[]> = Object.create(null);
 
   if (entries === null) {
     return result;
   }
 
-  // Consider setting atleast ES2015 as target
-  // @ts-ignore TS2802: IterableIterator iteration requires downlevelIteration
-  for (const [key, value] of entries) {
-    if (result.hasOwnProperty(key)) {
+  for (const [key, value] of Array.from(entries)) {
+    if (Object.getOwnPropertyDescriptor(result, key)) {
       let currentValue = result[key];
       if (!Array.isArray(currentValue)) {
         currentValue = [currentValue];
