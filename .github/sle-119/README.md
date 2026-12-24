@@ -103,7 +103,10 @@ tracks making it tamper-resistant. Lowering the inventory after a remediation
 
 ### Sierra-approved exact-source non-credentials
 
-Approval: https://linear.app/sam-thacker-studios/issue/SLE-119#comment-25139d3e-d446-4eae-922b-207f3da8d002
+Original approval: https://linear.app/sam-thacker-studios/issue/SLE-119#comment-25139d3e-d446-4eae-922b-207f3da8d002
+
+Renewed for 30 days on 2026-12-24 after a re-scan found the same 167 findings and no others:
+https://linear.app/sierra-thacker-studios/issue/SLE-349#comment-31aac4b1-29fa-4371-bcd2-bdee1b0c46aa
 
 The 167-row `noncredential-dispositions.tsv` is a deterministic projection of the
 published proposal SHA256 `b5688e00b1956bc0f32f37a2bcdd605e157dff41459c3c543cf0c65ae0fed190`.
@@ -111,7 +114,7 @@ One row binds rule, full location, source-file SHA256 and proof classification/k
 Proofs: 162 current and two historical translation checksums, two UI labels and
 one non-parseable literal mock key. Full proof metadata remains on the approved
 Linear attachment; no credential values are included. `noncredential-approval.json`
-binds its exact inventory hash to Sierra, SLE-119 and expiry **2026-10-20 00:00 UTC**.
+binds its exact inventory hash to Sierra, SLE-349 and expiry **2027-01-23 00:00 UTC**.
 The evaluator pins that approval's bytes; changing proof data, scope or expiry
 requires a new explicit Sierra decision and reviewed policy update, not an LLM waiver.
 
