@@ -1,8 +1,24 @@
 import { describe, expect, it } from "vitest";
-
 import { getValidRhfFieldName } from "./getValidRhfFieldName";
 
 describe("getValidRhfFieldName", () => {
+  it("handles long internal and trailing dash runs without backtracking", () => {
+    const dashes = "-".repeat(100_000);
+    expect(getValidRhfFieldName(`${dashes}X${dashes}`)).toBe(`${dashes}X`);
+    expect(getValidRhfFieldName(dashes)).toBe("");
+    expect(getValidRhfFieldName(`${dashes}_`)).toBe(`${dashes}_`);
+  });
+
+  it("preserves the existing transformation for short character combinations", () => {
+    const alphabet = ["A", "z", "1", "_", "-", ".", " ", "\n", "📚"];
+    for (const first of alphabet) {
+      for (const second of alphabet) {
+        const input = `${first}${second}-`;
+        expect(getValidRhfFieldName(input)).toBe(input.replace(/[^a-zA-Z0-9-_]/g, "-").replace(/-+$/, ""));
+      }
+    }
+  });
+
   it("should not convert to lowercase", () => {
     expect(getValidRhfFieldName("Hello")).toEqual("Hello");
     expect(getValidRhfFieldName("HELLO")).toEqual("HELLO");

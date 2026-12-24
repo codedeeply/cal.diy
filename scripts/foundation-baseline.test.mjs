@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { createInheritedCheck, generateBaseline, loadBaseline } from "./foundation-baseline.mjs";
 import { checkNoScannerSuppression, checkReport, checkScannerStatus } from "./foundation-gates.mjs";
+import { evaluatePublication } from "./foundation-publication.mjs";
 
 function sourceTree(files) {
   const root = mkdtempSync(join(tmpdir(), "scan-"));
@@ -247,4 +248,36 @@ test("the committed inventory matches its pinned hash", () => {
   const committed = loadBaseline();
   assert.equal(committed.baseSha, "0c80ce1adc95d1bdd48ab47af487db0023c38316");
   assert.ok(readFileSync(".github/sle-119/inherited-baseline.json", "utf8").endsWith("\n"));
+});
+
+test("the two request-forgery findings approved for SLE-348 pass source merge once and never publish", () => {
+  const rule = "js/request-forgery";
+  const approved = [
+    ["packages/app-store/basecamp3/lib/request.ts", "ea685aaae6befeab:1"],
+    ["packages/lib/server/pinnedHttp.ts", "acc69f7448469ee1:1"],
+  ];
+  const committed = loadBaseline();
+  const files = approved.map(([file]) => file);
+  assert.deepEqual(
+    committed.codeql.findings.filter((identity) => files.includes(JSON.parse(identity)[1])),
+    approved.map(([file, fingerprint]) => JSON.stringify([rule, file, fingerprint]))
+  );
+
+  const report = (findings) => {
+    const result = sarif(findings.map(([file, fingerprint]) => codeql(rule, file, 1, fingerprint)));
+    result.runs[0].tool.driver.rules = [{ id: rule, properties: { "security-severity": "9.1" } }];
+    return result;
+  };
+  const merge = (findings) =>
+    checkReport("codeql", report(findings), createInheritedCheck("codeql", committed));
+  assert.doesNotThrow(() => merge(approved));
+  for (const [file, fingerprint] of approved) {
+    assert.throws(() => merge([...approved, [file, fingerprint]]), /js\/request-forgery/);
+    assert.throws(() => merge([[file, "0000000000000000:1"]]), /js\/request-forgery/);
+    assert.throws(() => merge([[file, fingerprint.replace(":1", ":2")]]), /js\/request-forgery/);
+    assert.throws(() => merge([[`${file}x`, fingerprint]]), /js\/request-forgery/);
+  }
+  const publication = evaluatePublication("codeql", report(approved), checkReport);
+  assert.equal(publication.eligible, false);
+  assert.deepEqual(publication.blocking, [rule, rule]);
 });

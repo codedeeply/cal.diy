@@ -26,26 +26,28 @@ export const getErrorString = ({
  * NOTE: This is a duplicate of the function in @calcom/lib/hooks/useRouterQuery.ts. It has to be here because embed is published to npm and shouldn't refer to any private package
  */
 export function fromEntriesWithDuplicateKeys(entries: IterableIterator<[string, string]> | null) {
-  const result: Record<string, string | string[]> = {};
+  // Map keeps arbitrary prefill keys separate from object methods during aggregation.
+  const values = new Map<string, string | string[]>();
+  const result: Record<string, string | string[]> = Object.create(null);
 
   if (entries === null) {
     return result;
   }
 
-  // Consider setting atleast ES2015 as target
-  // @ts-ignore TS2802: IterableIterator iteration requires downlevelIteration
-  for (const [key, value] of entries) {
-    if (result.hasOwnProperty(key)) {
-      let currentValue = result[key];
-      if (!Array.isArray(currentValue)) {
-        currentValue = [currentValue];
-      }
-      currentValue.push(value);
-      result[key] = currentValue;
+  for (const [key, value] of Array.from(entries)) {
+    const current = values.get(key);
+    if (Array.isArray(current)) {
+      current.push(value);
+    } else if (current === undefined) {
+      values.set(key, value);
     } else {
-      result[key] = value;
+      values.set(key, [current, value]);
     }
   }
+  // Keep the public record API and ES2015 runtime support, without invoking property setters.
+  values.forEach((value, key) => {
+    Object.defineProperty(result, key, { value, enumerable: true, configurable: true, writable: true });
+  });
   return result;
 }
 

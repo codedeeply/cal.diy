@@ -1,3 +1,4 @@
+import { HttpError } from "@calcom/lib/http-error";
 import logger from "@calcom/lib/logger";
 import prisma from "@calcom/prisma";
 import type {
@@ -9,9 +10,10 @@ import type {
   NewCalendarEventType,
 } from "@calcom/types/Calendar";
 import type { CredentialPayload } from "@calcom/types/Credential";
-
 import getAppKeysFromSlug from "../../_utils/getAppKeysFromSlug";
+import appConfig from "../config.json";
 import { refreshAccessToken as getNewTokens } from "./helpers";
+import { basecampFetch, basecampId } from "./request";
 import type { BasecampToken } from "./types";
 
 function hasFileExtension(url: string): boolean {
@@ -43,6 +45,9 @@ class BasecampCalendarService implements Calendar {
   private log: typeof logger;
 
   constructor(credential: CredentialPayload) {
+    if (credential.type !== appConfig.type) {
+      throw new HttpError({ statusCode: 403, message: "Not a Basecamp credential" });
+    }
     this.integrationName = "basecamp3";
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     getAppKeysFromSlug("basecamp3").then(({ user_agent }: any) => {
@@ -104,9 +109,12 @@ class BasecampCalendarService implements Calendar {
   async createEvent(event: CalendarEvent): Promise<NewCalendarEventType> {
     try {
       const auth = await this.auth;
+      basecampId(this.userId);
+      basecampId(this.projectId);
+      basecampId(this.scheduleId);
       await auth.configureToken();
       const description = await this.getBasecampDescription(event);
-      const basecampEvent = await fetch(
+      const basecampEvent = await basecampFetch(
         `https://3.basecampapi.com/${this.userId}/buckets/${this.projectId}/schedules/${this.scheduleId}/entries.json`,
         {
           method: "POST",
@@ -145,11 +153,14 @@ class BasecampCalendarService implements Calendar {
     event: CalendarEvent
   ): Promise<NewCalendarEventType | NewCalendarEventType[]> {
     try {
+      basecampId(uid);
       const auth = await this.auth;
+      basecampId(this.userId);
+      basecampId(this.projectId);
       await auth.configureToken();
       const description = await this.getBasecampDescription(event);
 
-      const basecampEvent = await fetch(
+      const basecampEvent = await basecampFetch(
         `https://3.basecampapi.com/${this.userId}/buckets/${this.projectId}/schedule_entries/${uid}.json`,
         {
           method: "PUT",
@@ -185,9 +196,12 @@ class BasecampCalendarService implements Calendar {
 
   async deleteEvent(uid: string): Promise<void> {
     try {
+      basecampId(uid);
       const auth = await this.auth;
+      basecampId(this.userId);
+      basecampId(this.projectId);
       await auth.configureToken();
-      const deletedEventResponse = await fetch(
+      const deletedEventResponse = await basecampFetch(
         `https://3.basecampapi.com/${this.userId}/buckets/${this.projectId}/recordings/${uid}/status/trashed.json`,
         {
           method: "PUT",

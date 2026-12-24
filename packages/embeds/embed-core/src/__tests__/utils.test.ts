@@ -1,6 +1,45 @@
 import { describe, expect, it } from "vitest";
+import { fromEntriesWithDuplicateKeys, generateDataAttributes, isSameBookingLink } from "../lib/utils";
 
-import { generateDataAttributes, isSameBookingLink } from "../lib/utils";
+describe("fromEntriesWithDuplicateKeys", () => {
+  it("keeps arbitrary query keys as data without prototype access", () => {
+    const params = new URLSearchParams(
+      "__proto__=first&__proto__=second&constructor=ctor&hasOwnProperty=one&hasOwnProperty=two&guest=a&guest=b"
+    );
+    const result = fromEntriesWithDuplicateKeys(params.entries());
+    expect(Object.getPrototypeOf(result)).toBeNull();
+    expect(result.__proto__).toEqual(["first", "second"]);
+    expect(result.constructor).toBe("ctor");
+    expect(result.hasOwnProperty).toEqual(["one", "two"]);
+    expect(result.guest).toEqual(["a", "b"]);
+    expect(Object.prototype).not.toHaveProperty("guest");
+  });
+
+  it("returns an empty dictionary for absent entries", () => {
+    expect(Object.keys(fromEntriesWithDuplicateKeys(null))).toEqual([]);
+  });
+
+  it("preserves arbitrary prefill keys, empty values, insertion order and public serialization", () => {
+    const result = fromEntriesWithDuplicateKeys(
+      new URLSearchParams(
+        "email=a%40example.com&custom.field=&unknown-prefill=first&unknown-prefill=second&constructor=value"
+      ).entries()
+    );
+    expect(Object.keys(result)).toEqual(["email", "custom.field", "unknown-prefill", "constructor"]);
+    expect(JSON.parse(JSON.stringify(result))).toEqual({
+      email: "a@example.com",
+      "custom.field": "",
+      "unknown-prefill": ["first", "second"],
+      constructor: "value",
+    });
+    expect(Object.getOwnPropertyDescriptor(result, "constructor")).toMatchObject({
+      value: "value",
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  });
+});
 
 describe("generateDataAttributes", () => {
   it("should handle PascalCase property names correctly", () => {

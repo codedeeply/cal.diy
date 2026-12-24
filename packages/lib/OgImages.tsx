@@ -1,5 +1,4 @@
 import type React from "react";
-
 import { CAL_URL, LOGO, LOGO_DARK, WEBAPP_URL } from "./constants";
 
 // Ensures tw prop is typed.
@@ -21,6 +20,7 @@ export interface AppImageProps {
   description: string;
   slug: string;
   logoUrl: string;
+  disableLogoBlur?: boolean;
 }
 
 export interface GenericImageProps {
@@ -47,27 +47,29 @@ const joinMultipleNames = (names: string[] = []) => {
   return `${names.length > 0 ? `${names.join(", ")} & ${lastName}` : lastName}`;
 };
 
-const makeAbsoluteUrl = (url: string) => (/^https?:\/\//.test(url) ? url : `${CAL_URL}${url}`);
+const makeAbsoluteUrl = (url: string) =>
+  /^(https?:\/\/|data:image\/png;base64,)/.test(url) ? url : `${CAL_URL}${url}`;
 
+// Sizes must be numbers: next/og on Node.js draws an SVG logo with a string size at 0x0, which Sharp rejects.
 const OG_ASSETS = {
   meeting: {
-    id: "meeting-og-image-v1", // Bump version when changing Meeting component structure/styling
+    id: "meeting-og-image-v4", // Bump version when changing Meeting component structure/styling
     logo: LOGO,
-    logoWidth: "350",
-    avatarSize: "160",
+    logoWidth: 350,
+    avatarSize: 160,
     variant: "dark" as const,
   },
   app: {
-    id: "app-og-image-v1", // Bump version when changing App component structure/styling
+    id: "app-og-image-v4", // Bump version when changing App component structure/styling
     logo: LOGO,
-    logoWidth: "150",
-    iconSize: "172",
+    logoWidth: 150,
+    iconSize: 172,
     variant: "light" as const,
   },
   generic: {
-    id: "generic-og-image-v1", // Bump version when changing Generic component structure/styling
+    id: "generic-og-image-v2", // Bump version when changing Generic component structure/styling
     logo: LOGO_DARK,
-    logoWidth: "350",
+    logoWidth: 350,
     variant: "light" as const,
   },
 };
@@ -83,7 +85,7 @@ export const getOGImageVersion = async (
 
   const content = JSON.stringify(versionInputs, Object.keys(versionInputs).sort());
 
-  // Use Web Crypto API instead of Node.js crypto for Edge Runtime compatibility (`/api/social/og/image` is an Edge Runtime route)
+  // This module is also imported by clients, so hashing must use Web Crypto.
   const hashBuffer = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   const hashHex = hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -166,8 +168,8 @@ const Wrapper = ({ children, variant = "light", rotateBackground }: WrapperProps
       style={rotateBackground ? { transform: "rotate(180deg)" } : undefined}
       src={`${WEBAPP_URL}/social-bg-${variant}-lines.jpg`}
       alt="background"
-      width="1200"
-      height="600"
+      width={1200}
+      height={600}
     />
     <div tw="flex flex-col w-full h-full px-[80px] py-[70px] items-start justify-center">{children}</div>
   </div>
@@ -255,10 +257,10 @@ export const Meeting = ({ title, users = [], profile }: MeetingImageProps) => {
   );
 };
 
-const VisualBlur = ({ logoUrl }: { logoUrl: string }) => {
+const VisualBlur = ({ logoUrl, disabled }: { logoUrl: string; disabled?: boolean }) => {
   // Making a blur of a dark logo is very ugly. We use the filename to indicate,
   // when we don't want to render these blurry blob backgrounds.
-  if (logoUrl.indexOf("dark") > -1) return null;
+  if (!logoUrl || disabled || logoUrl.indexOf("dark") > -1) return null;
 
   return (
     <div tw="flex relative">
@@ -268,7 +270,7 @@ const VisualBlur = ({ logoUrl }: { logoUrl: string }) => {
         style={{
           filter: "blur(98px)",
           backgroundColor: "rgba(255, 255, 255, 0.7)",
-          backgroundImage: `url(${WEBAPP_URL}${logoUrl})`,
+          backgroundImage: `url(${makeAbsoluteUrl(logoUrl)})`,
           backgroundSize: "400px 400px",
         }}
       />
@@ -279,7 +281,7 @@ const VisualBlur = ({ logoUrl }: { logoUrl: string }) => {
         style={{
           filter: "blur(150px)",
           backgroundColor: "rgba(255, 255, 255, 0.7)",
-          backgroundImage: `url(${WEBAPP_URL}${logoUrl})`,
+          backgroundImage: `url(${makeAbsoluteUrl(logoUrl)})`,
           backgroundSize: "630px 630px",
         }}
       />
@@ -292,7 +294,7 @@ const VisualBlur = ({ logoUrl }: { logoUrl: string }) => {
  * remember to bump the version in OG_ASSETS.app.id (e.g., "app-og-image-v1" → "app-og-image-v2")
  * to ensure proper cache invalidation.
  */
-export const App = ({ name, description, logoUrl }: AppImageProps) => {
+export const App = ({ name, description, logoUrl, disableLogoBlur }: AppImageProps) => {
   const config = OG_ASSETS.app;
 
   return (
@@ -304,16 +306,18 @@ export const App = ({ name, description, logoUrl }: AppImageProps) => {
         tw="absolute right-[48px] top-[48px]"
       />
 
-      <VisualBlur logoUrl={logoUrl} />
+      <VisualBlur logoUrl={logoUrl} disabled={disableLogoBlur} />
 
       <div tw="flex items-center w-full">
         <div tw="flex">
-          <img
-            src={`${WEBAPP_URL}${logoUrl}`}
-            alt="App icon"
-            width={config.iconSize}
-            height={config.iconSize}
-          />
+          {logoUrl && (
+            <img
+              src={makeAbsoluteUrl(logoUrl)}
+              alt="App icon"
+              width={config.iconSize}
+              height={config.iconSize}
+            />
+          )}
         </div>
       </div>
       <div style={{ color: "#111827" }} tw="flex mt-auto w-full flex-col">
