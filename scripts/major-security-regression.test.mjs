@@ -26,3 +26,14 @@ test("SAML Jackson and TypeORM load with MongoDB 7; BSON and client construction
   assert.ok(web("@boxyhq/saml-jackson"));
   assert.ok(jackson("typeorm").DataSource);
 });
+
+test("remark-mdx-frontmatter loads and transforms TOML metadata with TOML 5", async () => {
+  const plugin = via(web, "remark-mdx-frontmatter");
+  assert.equal(root("./package.json").resolutions.toml, "5.0.1");
+  const toml = plugin("toml");
+  assert.equal(toml.parse('title = "synthetic"').title, "synthetic");
+  const { default: frontmatter } = await import(web.resolve("remark-mdx-frontmatter"));
+  const tree = { type: "root", children: [{ type: "toml", value: 'title = "synthetic"' }] };
+  frontmatter()(tree);
+  assert.ok(tree.children.some((node) => node.type === "mdxjsEsm"));
+});
