@@ -37,8 +37,37 @@ describe("OG remote image boundary", () => {
     );
   });
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+  });
+
+  it.each(["dns", "redirects", "body"])("shares one overall network deadline across %s", async (stage) => {
+    vi.useFakeTimers();
+    if (stage === "dns") {
+      mocks.lookup.mockImplementation(() => new Promise(() => {}));
+    } else if (stage === "redirects") {
+      fetchMock.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(
+              () => resolve(new Response(null, { status: 302, headers: { location: "/next" } })),
+              2_000
+            );
+          })
+      );
+    } else {
+      fetchMock.mockResolvedValue(new Response(new ReadableStream({ start() {} })));
+    }
+    let finished = false;
+    const result = loadOgImage("https://avatars.example/a").then((value) => {
+      finished = true;
+      return value;
+    });
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect(finished).toBe(true);
+    expect(await result).toBeNull();
+    vi.clearAllTimers();
   });
 
   it.each([
@@ -47,9 +76,11 @@ describe("OG remote image boundary", () => {
     "/api/avatar/id.png",
   ])("keeps valid public and relative images: %s", async (url) => {
     expect(await loadOgImage(url)).toMatch(/^data:image\/png;base64,/);
-    expect(fetchMock).toHaveBeenCalledWith(new URL(url, mocks.origin), [
-      { address: "93.184.215.14", family: 4 },
-    ]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      new URL(url, mocks.origin),
+      [{ address: "93.184.215.14", family: 4 }],
+      expect.any(AbortSignal)
+    );
   });
 
   it.each([

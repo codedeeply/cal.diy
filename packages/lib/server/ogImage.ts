@@ -9,6 +9,24 @@ import { requestPinnedImage } from "./pinnedHttp";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
+function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    operation.then(
+      (value) => {
+        signal.removeEventListener("abort", abort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", abort);
+        reject(error);
+      }
+    );
+  });
+}
+
 async function permitted(url: URL, allowDevelopmentOrigin: boolean): Promise<LookupAddress[] | null> {
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
@@ -36,14 +54,19 @@ async function permitted(url: URL, allowDevelopmentOrigin: boolean): Promise<Loo
 /** Fetch here so ImageResponse never receives an unvalidated remote image URL. */
 export async function loadOgImage(input: string | null | undefined): Promise<string | null> {
   if (!input) return null;
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(new Error("OG image network deadline exceeded")), 5_000);
+  const { signal } = controller;
   try {
     let url = new URL(input, WEBAPP_URL);
     const allowDevelopmentOrigin =
       process.env.NODE_ENV === "development" && url.origin === new URL(WEBAPP_URL).origin;
     for (let hop = 0; hop <= 5; hop++) {
-      const addresses = await permitted(url, allowDevelopmentOrigin);
+      signal.throwIfAborted();
+      const addresses = await withinDeadline(permitted(url, allowDevelopmentOrigin), signal);
       if (!addresses) return null;
-      const response = await requestPinnedImage(url, addresses);
+      signal.throwIfAborted();
+      const response = await withinDeadline(requestPinnedImage(url, addresses, signal), signal);
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         await response.body?.cancel();
         const location = response.headers.get("location");
@@ -60,7 +83,7 @@ export async function loadOgImage(input: string | null | undefined): Promise<str
       let size = 0;
       try {
         while (true) {
-          const { done, value } = await reader.read();
+          const { done, value } = await withinDeadline(reader.read(), signal);
           if (done) break;
           size += value.byteLength;
           if (size > MAX_IMAGE_BYTES) return null;
@@ -69,12 +92,15 @@ export async function loadOgImage(input: string | null | undefined): Promise<str
       } finally {
         await reader.cancel();
       }
+      clearTimeout(deadline);
       // Decode to pixels so SVG references cannot cause secondary network fetches in the renderer.
       const png = await sharp(Buffer.concat(chunks)).png().toBuffer();
       return `data:image/png;base64,${png.toString("base64")}`;
     }
   } catch {
     // Missing, invalid or unreachable images use the existing text-only rendering.
+  } finally {
+    clearTimeout(deadline);
   }
   return null;
 }

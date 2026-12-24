@@ -5,7 +5,11 @@ import { isIP, type TcpNetConnectOpts } from "node:net";
 import { checkServerIdentity } from "node:tls";
 
 /** Internal transport: addresses must come from the caller's per-hop policy check. */
-export function requestPinnedImage(url: URL, addresses: LookupAddress[]): Promise<Response> {
+export function requestPinnedImage(
+  url: URL,
+  addresses: LookupAddress[],
+  signal?: AbortSignal
+): Promise<Response> {
   return new Promise((resolve, reject) => {
     let req: ClientRequest | undefined;
     let incoming: IncomingMessage | undefined;
@@ -37,7 +41,7 @@ export function requestPinnedImage(url: URL, addresses: LookupAddress[]): Promis
       servername: isIP(hostname) ? "" : hostname,
       rejectUnauthorized: true,
       checkServerIdentity,
-      signal: AbortSignal.timeout(5_000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5_000)]) : AbortSignal.timeout(5_000),
       lookup: (requestedHostname, lookupOptions, callback) => {
         if (requestedHostname !== hostname) {
           callback(new Error("Unexpected image hostname"), "");
