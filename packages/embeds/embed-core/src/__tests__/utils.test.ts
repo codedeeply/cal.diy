@@ -18,6 +18,27 @@ describe("fromEntriesWithDuplicateKeys", () => {
   it("returns an empty dictionary for absent entries", () => {
     expect(Object.keys(fromEntriesWithDuplicateKeys(null))).toEqual([]);
   });
+
+  it("preserves arbitrary prefill keys, empty values, insertion order and public serialization", () => {
+    const result = fromEntriesWithDuplicateKeys(
+      new URLSearchParams(
+        "email=a%40example.com&custom.field=&unknown-prefill=first&unknown-prefill=second&constructor=value"
+      ).entries()
+    );
+    expect(Object.keys(result)).toEqual(["email", "custom.field", "unknown-prefill", "constructor"]);
+    expect(JSON.parse(JSON.stringify(result))).toEqual({
+      email: "a@example.com",
+      "custom.field": "",
+      "unknown-prefill": ["first", "second"],
+      constructor: "value",
+    });
+    expect(Object.getOwnPropertyDescriptor(result, "constructor")).toMatchObject({
+      value: "value",
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  });
 });
 
 describe("generateDataAttributes", () => {

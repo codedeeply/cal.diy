@@ -170,3 +170,20 @@ protection. The check is not described as address-pinned DNS protection.
 Tests cover URL forms, address classes, DNS failure/mixed answers, redirect
 revalidation, public/relative/dev images, real SVG-to-PNG decode, and route-level
 no-image fallback.
+
+## Approved follow-up 3: dictionary design
+
+An allowlist is incompatible with arbitrary prefill/custom routing fields.
+Actual callers use the result as a public record: embed.ts reads query entries
+for extra parameters (1210) and exports query parsing (1513); routing serializes
+it as JSON in utils.ts; embedStore compares indexed values. Returning a Map
+directly would break that API.
+
+A Map is a natural internal accumulator for unknown duplicate keys and avoids
+mixing query data with object methods. The boundary still returns the same
+null-prototype record, using explicit own data descriptors rather than setters.
+This preserves arbitrary keys, duplicate arrays, empty strings, insertion
+semantics, own enumerable/writable properties and JSON/Object.entries consumers.
+It uses Map (ES2015) and defineProperty, not a newer fromEntries runtime API;
+the package targets ES2015. Regression tests verify those contracts and hostile
+keys. This is not an allowlist or removal of public prefill functionality.
