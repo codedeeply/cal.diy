@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { evaluateGitleaks } from "./foundation-secret-dispositions.mjs";
 
 const policy = ".github/sle-119";
-const now = Date.parse("2026-09-21T00:00:00Z");
+const now = Date.parse("2026-12-25T00:00:00Z");
 const rows = readFileSync(`${policy}/noncredential-dispositions.tsv`, "utf8").trimEnd().split("\n").slice(1);
 const findings = rows.map((row) => {
   const [file, rule, start, end, column, endColumn] = row.split("\t");
@@ -82,7 +82,7 @@ test("missing, malformed or inconsistent scanner evidence fails closed", () => {
   assert.throws(() => evaluate([], 1));
 });
 test("expiry, before-approval time and invalid clock reject the complete inventory", () => {
-  for (const at of [Date.parse("2026-10-20T00:00:00Z"), Date.parse("2026-09-19"), NaN]) {
+  for (const at of [Date.parse("2027-01-23T00:00:00Z"), Date.parse("2026-12-23"), NaN]) {
     assert.throws(() => evaluate(findings, 1, ".", ".", at));
   }
 });
@@ -93,7 +93,7 @@ test("missing or fabricated approval and altered proof inventory fail closed", (
     for (const replacement of [
       "{}",
       original.toString().replace("APPROVED", "PROPOSED_NOT_APPROVED"),
-      original.toString().replace("2026-10-20", "2099-10-20"),
+      original.toString().replace("2027-01-23", "2099-01-23"),
     ]) {
       writeFileSync(approval, replacement);
       assert.throws(() => evaluate(findings, 1, directory, directory));

@@ -3,7 +3,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const policyDirectory = ".github/sle-119";
-const approvalHash = "67786a5d5bca8d13cb8e0f57cfad11e9a2a185537481198f43d6f5507c83c2ce";
+const approvalHash = "77d182979f4c98760dfd9866fe183a7017f446b1cdb003013844917f196e2a1d";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const key = (file, rule, start, end, column, endColumn) =>
   JSON.stringify([file, rule, start, end, column, endColumn]);

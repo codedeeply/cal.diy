@@ -284,21 +284,28 @@
       Book Paid Event [Auto Theme]
     </button>
     <h2>Popup Examples - Reschedule Tests</h2>
+    <button data-cal-namespace="popupRescheduleWithReschedulePath" data-cal-config='{"flag.coep":"true"}'>
+      Reschedule Event(with /reschedule) - Needs popupRescheduleUid param
+    </button>
     <script>
-      document.write(
-        `<button data-cal-namespace="popupRescheduleWithReschedulePath" data-cal-config='{"flag.coep":"true"}' data-cal-link="reschedule/${popupRescheduleUid}">Reschedule Event(with /reschedule) - Needs popupRescheduleUid param</button>`
-      );
+      document.querySelector('[data-cal-namespace="popupRescheduleWithReschedulePath"]').dataset.calLink =
+        `reschedule/${popupRescheduleUid}`;
     </script>
+    <button data-cal-namespace="popupRescheduleWithRescheduleUidParam">
+      Reschedule Event(with rescheduleUid param) - Needs popupRescheduleUid and calLink param
+    </button>
     <script>
-      document.write(
-        `<button data-cal-namespace="popupRescheduleWithRescheduleUidParam" data-cal-config='{"flag.coep":"true", "rescheduleUid": "${popupRescheduleUid}"}' data-cal-link="${calLink}">Reschedule Event(with rescheduleUid param) - Needs popupRescheduleUid and calLink param</button>`
-      );
+      const rescheduleButton = document.querySelector('[data-cal-namespace="popupRescheduleWithRescheduleUidParam"]');
+      rescheduleButton.dataset.calConfig = JSON.stringify({ "flag.coep": "true", rescheduleUid: popupRescheduleUid });
+      rescheduleButton.dataset.calLink = calLink;
     </script>
     <h2>Popup Examples - Cancel Tests</h2>
+    <button data-cal-namespace="popupCancelBooking" data-cal-config='{"flag.coep":"true"}'>
+      Cancel Booking - Needs popupCancelUid param
+    </button>
     <script>
-      document.write(
-        `<button data-cal-namespace="popupCancelBooking" data-cal-config='{"flag.coep":"true"}' data-cal-link="booking/${popupCancelUid}?cancel=true">Cancel Booking - Needs popupCancelUid param</button>`
-      );
+      document.querySelector('[data-cal-namespace="popupCancelBooking"]').dataset.calLink =
+        `booking/${popupCancelUid}?cancel=true`;
     </script>
     <h2>Popup Examples - Different Configurations</h2>
     <button data-cal-namespace="popupHideEventTypeDetails" data-cal-link="free/30min"

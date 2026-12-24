@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { execFile, spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 
 const root = createRequire(resolve("package.json"));
@@ -77,12 +79,14 @@ if (process.argv[2]) {
   await selectedLongPath(process.argv[2]);
 } else {
   test("approved resolutions match the lock graph and actual dependency paths", () => {
-    assert.equal(root("./package.json").resolutions.tar, "7.5.21");
-    assert.equal(root("./package.json").resolutions["faye-websocket/websocket-driver"], "0.7.5");
+    assert.equal(root("./package.json").resolutions.tar, "8.2.0");
+    assert.equal(root("./package.json").devDependencies["node-gyp"], "13.2.0");
+    assert.equal(tarRequire("node-gyp/package.json").version, "13.2.0");
+    assert.equal(root("./package.json").resolutions["faye-websocket/websocket-driver"], "0.8.3");
     const graph = root("yaml").parse(readFileSync("yarn.lock", "utf8"));
     for (const [name, version] of [
-      ["tar", "7.5.21"],
-      ["websocket-driver", "0.7.5"],
+      ["tar", "8.2.0"],
+      ["websocket-driver", "0.8.3"],
     ]) {
       const entries = Object.values(graph).filter((entry) => entry.resolution?.startsWith(`${name}@npm:`));
       assert.equal(entries.length, 1);
@@ -92,16 +96,13 @@ if (process.argv[2]) {
     const trigger = via(features, "trigger.dev");
     const web = createRequire(resolve("apps/web/package.json"));
     const sqlite = via(via(web, "@boxyhq/saml-jackson"), "sqlite3");
-    const consumers = [
-      tarRequire,
-      via(via(tarRequire, "make-fetch-happen"), "cacache"),
-      trigger,
-      via(via(trigger, "c12"), "giget"),
-      sqlite,
-      via(sqlite, "node-gyp"),
-    ];
-    for (const consumer of consumers) assert.equal(consumer("tar/package.json").version, "7.5.21");
-    assert.equal(socketRequire("websocket-driver/package.json").version, "0.7.5");
+    const consumers = [tarRequire, trigger, sqlite, via(sqlite, "node-gyp")];
+    for (const consumer of consumers) assert.equal(consumer("tar/package.json").version, "8.2.0");
+    assert.equal(via(sqlite, "node-gyp")("node-gyp/package.json").version, "13.2.0");
+    assert.equal(trigger("trigger.dev/package.json").version, "4.9.10");
+    const c12 = JSON.parse(readFileSync(join(dirname(trigger.resolve("c12")), "../package.json"), "utf8"));
+    assert.equal(c12.dependencies.giget, "^3.2.0");
+    assert.equal(socketRequire("websocket-driver/package.json").version, "0.8.3");
   });
 
   test("tar retains normal gzip creation, selected listing and async/sync extraction", async () => {
@@ -116,11 +117,13 @@ if (process.argv[2]) {
       await tar.c({ cwd: source, file, gzip: true }, ["selected/fixture.txt", "other.txt"]);
       for (const sync of [false, true]) {
         const entries = [];
-        await tar.t({ file, sync, onReadEntry: (entry) => entries.push(entry.path) }, ["selected"]);
+        const list = sync ? tar.listSync : tar.list;
+        await list({ file, onEntry: (entry) => entries.push(entry.path) }, ["selected"]);
         assert.deepEqual(entries, ["selected/fixture.txt"]);
         const cwd = join(directory, String(sync));
         mkdirSync(cwd);
-        await tar.x({ file, cwd, sync }, ["selected"]);
+        const extract = sync ? tar.extractSync : tar.extract;
+        await extract({ file, cwd }, ["selected"]);
         assert.equal(readFileSync(join(cwd, "selected", "fixture.txt"), "utf8"), "synthetic archive content");
         assert.deepEqual(readdirSync(cwd), ["selected"]);
       }
@@ -129,27 +132,141 @@ if (process.argv[2]) {
     }
   });
 
-  test("tar aborts excessive decompression by default using an eight-MiB memory-only fixture", () => {
+  test("patched SQLite extraction helper writes files synchronously and its native binding still works", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "sle348-sqlite-tar-"));
+    try {
+      const sqlite = via(
+        via(createRequire(resolve("apps/web/package.json")), "@boxyhq/saml-jackson"),
+        "sqlite3"
+      );
+      const source = join(directory, "source");
+      const output = join(directory, "output");
+      mkdirSync(source);
+      mkdirSync(output);
+      writeFileSync(join(source, "fixture.txt"), "synthetic SQLite archive");
+      const file = join(directory, "fixture.tgz");
+      await tar.create({ cwd: source, file, gzip: true }, ["fixture.txt"]);
+      const helper = join(dirname(sqlite.resolve("sqlite3/package.json")), "deps/extract.js");
+      assert.match(readFileSync(helper, "utf8"), /tar\.extractSync\(/);
+      const child = spawnSync(process.execPath, [helper, file, output], {
+        encoding: "utf8",
+        timeout: 10_000,
+      });
+      assert.ifError(child.error);
+      assert.equal(child.status, 0, child.stderr || child.stdout);
+      assert.equal(readFileSync(join(output, "fixture.txt"), "utf8"), "synthetic SQLite archive");
+      const { Database } = sqlite("sqlite3");
+      const database = new Database(":memory:");
+      try {
+        const row = await new Promise((done, reject) =>
+          database.get("SELECT 1 AS fixture", (error, row) => (error ? reject(error) : done(row)))
+        );
+        assert.deepEqual(row, { fixture: 1 });
+      } finally {
+        await new Promise((done, reject) => database.close((error) => (error ? reject(error) : done())));
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test(
+    "node-gyp 13 installs synthetic headers from file and a checksum-verified loopback stream",
+    { timeout: 30_000 },
+    async () => {
+      const directory = mkdtempSync(join(tmpdir(), "sle348-node-gyp-tar-"));
+      const server = createServer();
+      try {
+        const source = join(directory, "source");
+        mkdirSync(join(source, "node-v24.21.0/include/node"), { recursive: true });
+        writeFileSync(join(source, "node-v24.21.0/include/node/node.h"), "synthetic header fixture\n");
+        const file = join(directory, "headers.tgz");
+        await tar.create({ cwd: source, file, gzip: true }, ["node-v24.21.0"]);
+        const bytes = readFileSync(file);
+        const checksum = createHash("sha256").update(bytes).digest("hex");
+        const requests = [];
+        server.on("request", (request, response) => {
+          requests.push(request.url);
+          if (request.url === "/v24.21.0/node-v24.21.0-headers.tar.gz") response.end(bytes);
+          else if (request.url === "/v24.21.0/SHASUMS256.txt")
+            response.end(`${checksum}  node-v24.21.0-headers.tar.gz\n`);
+          else {
+            response.statusCode = 404;
+            response.end();
+          }
+        });
+        await new Promise((done) => server.listen(0, "127.0.0.1", done));
+        const cli = join(dirname(root.resolve("node-gyp/package.json")), "bin/node-gyp.js");
+        for (const mode of ["file", "stream"]) {
+          const devdir = join(directory, mode);
+          const args = [cli, "install", "--target=24.21.0", `--devdir=${devdir}`];
+          if (mode === "file") args.push(`--tarball=${file}`);
+          else args.push(`--dist-url=http://127.0.0.1:${server.address().port}`);
+          await promisify(execFile)(process.execPath, args, { timeout: 10_000 });
+          assert.equal(
+            readFileSync(join(devdir, "24.21.0/include/node/node.h"), "utf8"),
+            "synthetic header fixture\n"
+          );
+        }
+        assert.ok(requests.includes("/v24.21.0/node-v24.21.0-headers.tar.gz"));
+        assert.ok(requests.includes("/v24.21.0/SHASUMS256.txt"));
+      } finally {
+        server.closeAllConnections();
+        await new Promise((done) => server.close(done));
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  );
+
+  test("Trigger 4.9.10 creates a real deployment context archive with ignored files excluded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "sle348-trigger-tar-"));
+    try {
+      const trigger = via(createRequire(resolve("packages/features/package.json")), "trigger.dev");
+      const modulePath = join(
+        dirname(trigger.resolve("trigger.dev/package.json")),
+        "dist/esm/deploy/archiveContext.js"
+      );
+      const { createContextArchive } = await import(pathToFileURL(modulePath).href);
+      const source = join(directory, "source");
+      mkdirSync(source);
+      writeFileSync(join(source, "fixture.txt"), "synthetic deployment archive");
+      writeFileSync(join(source, ".gitignore"), "ignored.txt\n");
+      writeFileSync(join(source, "ignored.txt"), "excluded fixture");
+      const file = join(directory, "context.tgz");
+      await createContextArchive(source, file);
+      const output = join(directory, "output");
+      mkdirSync(output);
+      await tar.extract({ file, cwd: output });
+      assert.equal(readFileSync(join(output, "fixture.txt"), "utf8"), "synthetic deployment archive");
+      assert.equal(readdirSync(output).includes("ignored.txt"), false);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test("tar rejects excessive decompression once by default using an eight-MiB memory-only fixture", async () => {
     const archive = Buffer.concat([
       archiveEntry("fixture.bin", Buffer.alloc(8 * 1024 * 1024)),
       Buffer.alloc(1024),
     ]);
     const compressed = gzipSync(archive);
     assert.ok(archive.length / compressed.length > 1000);
-    const parser = new tar.Parser({ onReadEntry: (entry) => entry.resume() });
-    let aborts = 0;
-    parser.on("abort", () => {
-      aborts += 1;
+    const entries = [];
+    const result = tar.list({ input: compressed, onEntry: (entry) => entries.push(entry.path) });
+    let failures = 0;
+    const rejected = result.catch((error) => {
+      failures += 1;
+      throw error;
     });
-    assert.throws(
-      () => parser.end(compressed),
+    await assert.rejects(
+      rejected,
       (error) =>
         error.tarCode === "TAR_ABORT" &&
         error.recoverable === false &&
         /max decompression ratio exceeded/.test(error.message)
     );
-    parser.write(compressed);
-    assert.equal(aborts, 1);
+    assert.equal(failures, 1);
+    assert.deepEqual(entries, ["fixture.bin"]);
   });
 
   for (const command of ["t", "x"]) {
@@ -166,29 +283,27 @@ if (process.argv[2]) {
   }
 
   for (const draft of [75, 76]) {
-    const open = () => {
+    const rejected = () => {
       const headers = draft === 76 ? { "sec-websocket-key1": "12 34", "sec-websocket-key2": "56 78" } : {};
       const driver = Driver.http(request(headers), { maxLength: 1024 });
-      driver.start();
-      if (draft === 76) driver.io.write(Buffer.alloc(8));
-      assert.equal(driver.getState(), "open");
-      assert.equal(driver.version, `hixie-${draft}`);
+      assert.equal(driver.start(), false);
+      assert.equal(driver.getState(), "closed");
       return driver;
     };
-    test(`WebSocket draft ${draft} preserves normal text frames`, () => {
-      const driver = open();
+    test(`retired WebSocket draft ${draft} is rejected before text frames can be accepted`, () => {
+      const driver = rejected();
       const messages = [];
       driver.on("message", (event) => messages.push(event.data));
       driver.io.write(Buffer.from([0, 0x6f, 0x6b, 0xff]));
-      assert.deepEqual(messages, ["ok"]);
-      driver.close();
+      assert.deepEqual(messages, []);
+      assert.equal(driver.getState(), "closed");
     });
-    test(`WebSocket draft ${draft} rejects an oversized length header before a body arrives`, () => {
-      const driver = open();
+    test(`retired WebSocket draft ${draft} stays rejected for an oversized length header`, () => {
+      const driver = rejected();
       const messages = [];
       driver.on("message", (event) => messages.push(event.data));
       driver.io.write(Buffer.from([0x80, 0xff]));
-      assert.equal(driver.getState(), "open");
+      assert.equal(driver.getState(), "closed");
       driver.io.write(Buffer.from([0xff]));
       assert.equal(driver.getState(), "closed");
       assert.deepEqual(messages, []);
@@ -219,6 +334,42 @@ if (process.argv[2]) {
       client.close();
       await closed;
       assert.equal(client.getState(), "closed");
+    }
+  );
+
+  test(
+    "actual Faye WebSocket consumers connect and echo modern text/binary over loopback",
+    { timeout: 5000 },
+    async () => {
+      const WebSocket = faye("faye-websocket");
+      const server = createServer();
+      const sockets = new Set();
+      server.on("connection", (socket) => {
+        sockets.add(socket);
+        socket.on("close", () => sockets.delete(socket));
+      });
+      server.on("upgrade", (request, socket, head) => {
+        const peer = new WebSocket(request, socket, head);
+        peer.on("message", (event) => peer.send(event.data));
+      });
+      await new Promise((done) => server.listen(0, "127.0.0.1", done));
+      const client = new WebSocket.Client(`ws://127.0.0.1:${server.address().port}/synthetic`);
+      try {
+        await once(client, "open");
+        let received = once(client, "message");
+        client.send("synthetic");
+        assert.equal((await received)[0].data, "synthetic");
+        received = once(client, "message");
+        client.send(Buffer.from([1, 2, 3]));
+        assert.deepEqual((await received)[0].data, Buffer.from([1, 2, 3]));
+        const closed = once(client, "close");
+        client.close();
+        await closed;
+      } finally {
+        client.close();
+        for (const socket of sockets) socket.destroy();
+        await new Promise((done) => server.close(done));
+      }
     }
   );
 
