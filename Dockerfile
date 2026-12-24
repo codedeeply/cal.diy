@@ -64,7 +64,7 @@ FROM node:24.21.0-trixie-slim@sha256:8ec5d7557396cfe32d21c3f9c13072355ceab22b584
 
 # Prisma's existing Debian engine needs OpenSSL even though Node itself does not.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends libssl3t64=3.5.7-1~deb13u2 openssl=3.5.7-1~deb13u2 ca-certificates=20250419 \
+  && apt-get install -y --no-install-recommends libssl3t64=3.5.10-1~deb13u1 openssl=3.5.10-1~deb13u1 ca-certificates=20250419+deb13u1 \
   && rm -rf /var/lib/apt/lists/*
 
 FROM runtime-base AS builder-two

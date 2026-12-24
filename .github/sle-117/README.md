@@ -19,8 +19,8 @@ a reviewed rebuild, not a mutable runtime image. OpenSSL and CA certificates are
 because Prisma's existing native engine requires OpenSSL in the slim base.
 
 The exact OS package pins were resolved with `apt-cache policy` and successfully installed in
-the linux/amd64 runtime-base build on 2026-09-20: OpenSSL/libssl3t64 `3.5.7-1~deb13u2` and
-CA certificates `20250419`. If a repository retires these versions, the build intentionally
+the linux/amd64 runtime-base build on 2026-12-24: OpenSSL/libssl3t64 `3.5.10-1~deb13u1` and
+CA certificates `20250419+deb13u1`. If a repository retires these versions, the build intentionally
 fails rather than silently changing its security inputs. Update pins through a reviewed PR;
 do not remove them to accept arbitrary future package versions.
 
