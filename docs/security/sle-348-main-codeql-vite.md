@@ -187,3 +187,41 @@ semantics, own enumerable/writable properties and JSON/Object.entries consumers.
 It uses Map (ES2015) and defineProperty, not a newer fromEntries runtime API;
 the package targets ES2015. Regression tests verify those contracts and hostile
 keys. This is not an allowlist or removal of public prefill functionality.
+
+## Approved connection-pinning follow-up
+
+Confirmed before editing: the OG route declares runtime="nodejs", not Edge.
+Built-in http/https request lookup callbacks are available; no new dependency
+is needed. This supersedes the earlier check-to-connect DNS limitation.
+
+Each image hop resolves the hostname once, validates every returned address,
+and passes only that validated set to the connection's lookup callback. Literal
+IP addresses are checked directly. Happy Eyeballs may select among the validated
+IPv4/IPv6 addresses, but cannot run a second resolver or use unvalidated answers.
+The original URL hostname remains the request hostname, Host header, TLS SNI
+and certificate identity. IP literals use native IP certificate verification,
+without an IP-valued SNI. rejectUnauthorized and native checkServerIdentity
+remain enabled. agent:false creates a one-use agent per hop: no pooled socket
+or cached TLS session can bypass the hop's check.
+
+The low-level transport never follows redirects; the existing policy resolves,
+validates and pins each new hop. The five-redirect limit, five-second per-request
+abort and 10 MiB response limit remain. Invalid/failed requests still fall back
+without the user image. Existing public, same-origin, relative, CDN and configured
+development images remain supported. DNS failures remain fail-closed.
+
+Failing-first evidence: the previous transport made a second DNS lookup after
+a public validation response; the regression failed with “expected ... once,
+but got 2 times”. The pinned transport tests show a later private DNS answer
+is never consulted by connection lookup. Tests also cover public IPv6 and
+IPv4-mapped IPv6, mixed/private answer sets, redirect-to-private, per-hop
+connection isolation, response/redirect bounds and preserved TLS options.
+An actual loopback HTTPS handshake, using a runtime-generated disposable test
+certificate, proves correct original-hostname SNI/Host and successful identity
+verification; a different original hostname is rejected by native TLS with
+ERR_TLS_CERT_ALTNAME_INVALID. No private test key is committed or uploaded.
+
+Residual limits: this is application-level destination pinning, not a guarantee
+against operator routing/NAT changes, a compromised public destination, or
+public services acting as proxies. The explicit development loopback exception
+remains intentional and does not apply to public-to-local redirect chains.

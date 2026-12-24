@@ -1,30 +1,35 @@
+import type { LookupAddress } from "node:dns";
 import dns from "node:dns/promises";
 import { isIP } from "node:net";
 import process from "node:process";
 import sharp from "sharp";
 import { WEBAPP_URL } from "../constants";
 import { isBlockedHostname, isPrivateIP } from "../ssrfProtection";
+import { requestPinnedImage } from "./pinnedHttp";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
-async function permitted(url: URL, allowDevelopmentOrigin: boolean): Promise<boolean> {
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return false;
+async function permitted(url: URL, allowDevelopmentOrigin: boolean): Promise<LookupAddress[] | null> {
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   // Only the explicitly configured development loopback origin is exempt, not redirect targets from public URLs.
-  if (
+  const developmentLoopback =
     allowDevelopmentOrigin &&
     url.origin === new URL(WEBAPP_URL).origin &&
-    ["localhost", "127.0.0.1", "::1"].includes(hostname)
-  ) {
-    return true;
-  }
-  if (isBlockedHostname(hostname)) return false;
-  if (isIP(hostname)) return !isPrivateIP(hostname);
+    ["localhost", "127.0.0.1", "::1"].includes(hostname);
+  if (!developmentLoopback && isBlockedHostname(hostname)) return null;
   try {
-    const addresses = await dns.lookup(hostname, { all: true });
-    return addresses.length > 0 && addresses.every(({ address }) => !isPrivateIP(address));
+    const family = isIP(hostname);
+    const addresses = family ? [{ address: hostname, family }] : await dns.lookup(hostname, { all: true });
+    const allowed =
+      addresses.length > 0 &&
+      addresses.every(
+        ({ address }) =>
+          !isPrivateIP(address) || (developmentLoopback && ["127.0.0.1", "::1"].includes(address))
+      );
+    return allowed ? addresses : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -36,13 +41,9 @@ export async function loadOgImage(input: string | null | undefined): Promise<str
     const allowDevelopmentOrigin =
       process.env.NODE_ENV === "development" && url.origin === new URL(WEBAPP_URL).origin;
     for (let hop = 0; hop <= 5; hop++) {
-      if (!(await permitted(url, allowDevelopmentOrigin))) return null;
-      // DNS is checked fail-closed above, but fetch resolves again: DNS rebinding remains a deployment limit.
-      const response = await fetch(url.href, {
-        redirect: "manual",
-        credentials: "omit",
-        signal: AbortSignal.timeout(5_000),
-      });
+      const addresses = await permitted(url, allowDevelopmentOrigin);
+      if (!addresses) return null;
+      const response = await requestPinnedImage(url, addresses);
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         await response.body?.cancel();
         const location = response.headers.get("location");

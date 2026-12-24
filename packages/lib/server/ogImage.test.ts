@@ -4,9 +4,11 @@ import { loadOgImage } from "./ogImage";
 
 const mocks = vi.hoisted(() => ({
   lookup: vi.fn(),
+  request: vi.fn(),
   origin: "https://cal.example",
 }));
 vi.mock("node:dns/promises", () => ({ default: { lookup: mocks.lookup } }));
+vi.mock("./pinnedHttp", () => ({ requestPinnedImage: mocks.request }));
 vi.mock("../constants", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../constants")>()),
   get WEBAPP_URL() {
@@ -15,7 +17,7 @@ vi.mock("../constants", async (importOriginal) => ({
 }));
 
 describe("OG remote image boundary", () => {
-  const fetchMock = vi.fn();
+  const fetchMock = mocks.request;
   let png: Buffer;
 
   beforeEach(async () => {
@@ -27,7 +29,12 @@ describe("OG remote image boundary", () => {
       .png()
       .toBuffer();
     fetchMock.mockImplementation(async () => new Response(new Uint8Array(png)));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        throw new Error("Unpinned fetch must not be used");
+      })
+    );
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -40,10 +47,9 @@ describe("OG remote image boundary", () => {
     "/api/avatar/id.png",
   ])("keeps valid public and relative images: %s", async (url) => {
     expect(await loadOgImage(url)).toMatch(/^data:image\/png;base64,/);
-    expect(fetchMock).toHaveBeenCalledWith(
-      new URL(url, mocks.origin).href,
-      expect.objectContaining({ redirect: "manual", credentials: "omit" })
-    );
+    expect(fetchMock).toHaveBeenCalledWith(new URL(url, mocks.origin), [
+      { address: "93.184.215.14", family: 4 },
+    ]);
   });
 
   it.each([
@@ -75,6 +81,19 @@ describe("OG remote image boundary", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("does not resolve again at connection after a public validation answer", async () => {
+    mocks.lookup
+      .mockResolvedValueOnce([{ address: "93.184.215.14", family: 4 }])
+      .mockResolvedValue([{ address: "127.0.0.1", family: 4 }]);
+    // Model the old fetch transport's second lookup without contacting any private service.
+    vi.stubGlobal("fetch", async () => {
+      await mocks.lookup("avatars.example", { all: true });
+      return new Response(new Uint8Array(png));
+    });
+    expect(await loadOgImage("https://avatars.example/a")).toMatch(/^data:image\/png;base64,/);
+    expect(mocks.lookup).toHaveBeenCalledOnce();
+  });
+
   it("rechecks redirect destinations and never fetches a private hop", async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(null, {
@@ -101,6 +120,7 @@ describe("OG remote image boundary", () => {
   it("keeps the configured local development origin but not public redirects into it", async () => {
     mocks.origin = "http://localhost:3000";
     vi.stubEnv("NODE_ENV", "development");
+    mocks.lookup.mockResolvedValueOnce([{ address: "127.0.0.1", family: 4 }]);
     expect(await loadOgImage("/api/avatar/id.png")).toMatch(/^data:image\/png;base64,/);
     fetchMock.mockClear();
     fetchMock.mockResolvedValueOnce(
