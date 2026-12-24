@@ -8,8 +8,25 @@ import { decodeOgImage } from "./boundedImage";
 import { isDefaultAvatarRedirect, readBundledImage } from "./bundledImage";
 import { ImageTooLargeError, type OgImageResult, REFUSED, UNAVAILABLE } from "./ogImageResult";
 import { requestPinnedImage } from "./pinnedHttp";
+import { createWorkQueue } from "./workQueue";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const NETWORK_DEADLINE_MS = 5_000;
+
+/**
+ * Anyone can name a hostname that never answers, and a started lookup cannot be cancelled. By default Node lets only
+ * two lookups run at once for the whole server, so this route may occupy just one of them.
+ */
+const enqueueLookup = createWorkQueue({ active: 1, waiting: 32, deadlineMs: NETWORK_DEADLINE_MS });
+
+async function lookupAll(hostname: string, signal: AbortSignal): Promise<LookupAddress[]> {
+  const addresses = await enqueueLookup(async () => {
+    signal.throwIfAborted();
+    return dns.lookup(hostname, { all: true });
+  });
+  if (!addresses) throw new Error("Too many or too slow OG image lookups");
+  return addresses;
+}
 
 function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
@@ -29,7 +46,11 @@ function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal): Promise<
   });
 }
 
-async function permitted(url: URL, allowDevelopmentOrigin: boolean): Promise<LookupAddress[] | null> {
+async function permitted(
+  url: URL,
+  allowDevelopmentOrigin: boolean,
+  signal: AbortSignal
+): Promise<LookupAddress[] | null> {
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   // Only the explicitly configured development loopback origin is exempt, not redirect targets from public URLs.
@@ -40,7 +61,7 @@ async function permitted(url: URL, allowDevelopmentOrigin: boolean): Promise<Loo
   if (!developmentLoopback && isBlockedHostname(hostname)) return null;
   const family = isIP(hostname);
   // A failed lookup rejects: unlike a refused address, it may succeed later.
-  const addresses = family ? [{ address: hostname, family }] : await dns.lookup(hostname, { all: true });
+  const addresses = family ? [{ address: hostname, family }] : await lookupAll(hostname, signal);
   const allowed =
     addresses.length > 0 &&
     addresses.every(
@@ -60,7 +81,10 @@ async function loadBundledImage(input: string): Promise<OgImageResult | undefine
 export async function loadOgImage(input: string | null | undefined): Promise<OgImageResult> {
   if (!input) return { image: null, outcome: "complete" };
   const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(new Error("OG image network deadline exceeded")), 5_000);
+  const deadline = setTimeout(
+    () => controller.abort(new Error("OG image network deadline exceeded")),
+    NETWORK_DEADLINE_MS
+  );
   const { signal } = controller;
   try {
     const bundled = await loadBundledImage(input);
@@ -73,7 +97,7 @@ export async function loadOgImage(input: string | null | undefined): Promise<OgI
       process.env.NODE_ENV === "development" && url.origin === new URL(WEBAPP_URL).origin;
     for (let hop = 0; hop <= 5; hop++) {
       signal.throwIfAborted();
-      const addresses = await withinDeadline(permitted(url, allowDevelopmentOrigin), signal);
+      const addresses = await withinDeadline(permitted(url, allowDevelopmentOrigin, signal), signal);
       if (!addresses) return REFUSED;
       signal.throwIfAborted();
       const response = await withinDeadline(requestPinnedImage(url, addresses, signal), signal);

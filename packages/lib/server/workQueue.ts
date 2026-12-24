@@ -1,20 +1,22 @@
 type Limits = { active: number; waiting: number; deadlineMs: number };
 
 /**
- * Limits memory-hungry native work. The returned function answers null when the queue is full or the deadline
+ * Limits native work that uses much memory or occupies a thread. The returned function answers null when the queue is full or the deadline
  * passes. Native work cannot be cancelled, so a running job keeps its slot until it really settles, even after the
  * caller has stopped waiting.
  */
 export function createWorkQueue(limits: Limits): <T>(job: () => Promise<T>) => Promise<T | null> {
   let active = 0;
-  const waiting: (() => void)[] = [];
+  const waiting: { start: () => void; expiresAt: number }[] = [];
 
   function startNext(): void {
     while (active < limits.active) {
-      const start = waiting.shift();
-      if (!start) return;
+      const next = waiting.shift();
+      if (!next) return;
+      // A slot can free up after a waiter's deadline but before its timer has run.
+      if (performance.now() >= next.expiresAt) continue;
       active++;
-      start();
+      next.start();
     }
   }
 
@@ -32,11 +34,11 @@ export function createWorkQueue(limits: Limits): <T>(job: () => Promise<T>) => P
           });
       };
       const timer = setTimeout(() => {
-        const position = waiting.indexOf(start);
+        const position = waiting.findIndex((waiter) => waiter.start === start);
         if (position !== -1) waiting.splice(position, 1);
         resolve(null);
       }, limits.deadlineMs);
-      waiting.push(start);
+      waiting.push({ start, expiresAt: performance.now() + limits.deadlineMs });
       startNext();
     });
   };

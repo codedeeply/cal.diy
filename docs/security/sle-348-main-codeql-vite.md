@@ -85,7 +85,8 @@ use canonical HTTPS, account-prefixed URLs. No live requests were made.
   credentials, token refresh or fetch. No schema change.
 - Account and resource path IDs are checked too. `projects.ts` builds the API
   URL from the validated account ID instead of trusting the stored `account.href`.
-- Every authenticated Basecamp request uses `redirect: "error"` and rejects 3xx.
+- Every authenticated Basecamp request uses `redirect: "error"`. A redirect or failed
+  request becomes a 502 error without the address or token.
 - Credential lookups select by user **and** the `basecamp3_other_calendar` type.
   Handlers, the refresh helper and the calendar constructor reject other types.
 
@@ -161,6 +162,11 @@ so that case cannot be told apart and keeps long caching, as before.
   The connection may use only those validated addresses, so a later DNS answer
   cannot redirect it. Host header, SNI and certificate checks keep the hostname.
 - Redirects are followed manually, at most five, and each hop is checked again.
+- One DNS lookup runs at a time and 32 wait, per server process; further images are
+  unavailable. A started lookup cannot be cancelled, so it keeps its slot until it
+  ends. By default Node runs two at once for the whole server: measured on Linux,
+  two stalled hostnames held up an unrelated lookup for ten seconds, one did not.
+  While one is stalled, previews can miss other remote pictures.
 - One five-second deadline covers DNS, redirects and body. The body limit is
   10 MiB. Invalid statuses and failed connections settle as "no image".
 - Only `NODE_ENV=development` may load from the configured loopback origin, and
@@ -262,7 +268,9 @@ cookies or credentials, and the answer is only used if it is an acceptable image
 
 **Scope.** Each identity is accepted once. A second instance, or a finding with a
 different fingerprint, is refused again. The approval has no expiry, because the
-inventory has none, so it stays until someone removes it.
+inventory has none, so it stays until someone removes it. Because the acceptance
+follows only the flagged line, later changes to `ogImage.ts` or `ssrfProtection.ts`
+must be reviewed by hand.
 
 **Publication stays blocked.** The publication gate ignores this inventory and
 accepts no exception for CRITICAL findings, so it still reports

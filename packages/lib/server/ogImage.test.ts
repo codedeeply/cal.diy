@@ -47,8 +47,11 @@ describe("OG remote image boundary", () => {
 
   it.each(["dns", "redirects", "body"])("shares one overall network deadline across %s", async (stage) => {
     vi.useFakeTimers();
+    let endLookup = () => {};
     if (stage === "dns") {
-      mocks.lookup.mockImplementation(() => new Promise(() => {}));
+      mocks.lookup.mockImplementation(
+        () => new Promise((_, reject) => (endLookup = () => reject(new Error("DNS timeout"))))
+      );
     } else if (stage === "redirects") {
       fetchMock.mockImplementation(
         () =>
@@ -70,7 +73,59 @@ describe("OG remote image boundary", () => {
     await vi.advanceTimersByTimeAsync(5_001);
     expect(finished).toBe(true);
     expect(await result).toEqual(unavailable);
+    endLookup();
     vi.clearAllTimers();
+  });
+
+  it("runs one lookup at a time and keeps its slot until the lookup itself ends", async () => {
+    vi.useFakeTimers();
+    const end: (() => void)[] = [];
+    mocks.lookup.mockImplementation(
+      () => new Promise((resolve) => end.push(() => resolve([{ address: "93.184.215.14", family: 4 }])))
+    );
+    const load = (name: string) => loadOgImage(`https://${name}.example/a`);
+    const stalled = Array.from({ length: 33 }, (_, i) => load(`slow${i}`));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.lookup).toHaveBeenCalledTimes(1);
+    // One runs and 32 wait, so the next is answered at once.
+    expect(await load("excess")).toEqual(unavailable);
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect(await Promise.all(stalled)).toEqual(stalled.map(() => unavailable));
+
+    // Everyone has stopped waiting, but the first lookup still occupies its thread.
+    const next = load("next");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mocks.lookup).toHaveBeenCalledTimes(1);
+    // An address needs no lookup and is not held up.
+    expect((await loadOgImage("https://93.184.215.14/a")).outcome).toBe("complete");
+    end[0]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.lookup.mock.calls.map(([hostname]) => hostname)).toEqual(["slow0.example", "next.example"]);
+    end[1]();
+    expect((await next).outcome).toBe("complete");
+    expect(fetchMock.mock.calls.map(([url]) => url.hostname)).toEqual(["93.184.215.14", "next.example"]);
+  });
+
+  it("does not start a queued lookup after its request ran out of time", async () => {
+    vi.useFakeTimers();
+    const end: (() => void)[] = [];
+    mocks.lookup.mockImplementation(
+      () => new Promise((resolve) => end.push(() => resolve([{ address: "93.184.215.14", family: 4 }])))
+    );
+    fetchMock.mockImplementationOnce(
+      async () => new Response(null, { status: 302, headers: { location: "https://second.example/a" } })
+    );
+    // Four of this request's five seconds pass before its second lookup has to queue behind another one.
+    const redirected = loadOgImage("https://first.example/a");
+    await vi.advanceTimersByTimeAsync(4_000);
+    const other = loadOgImage("https://other.example/a");
+    end[0]();
+    await vi.advanceTimersByTimeAsync(1_001);
+    expect(await redirected).toEqual(unavailable);
+    end[1]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await other).outcome).toBe("complete");
+    expect(mocks.lookup.mock.calls.map(([hostname]) => hostname)).toEqual(["first.example", "other.example"]);
   });
 
   it.each([

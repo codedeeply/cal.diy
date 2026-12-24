@@ -129,6 +129,18 @@ describe("Basecamp project request boundary", () => {
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
+  it("reports a rejected request as 502 without updating stored credentials", async () => {
+    fetchMock.mockRejectedValue(new TypeError("fetch failed", { cause: new Error("unexpected redirect") }));
+    await expect(handler(request("123"))).rejects.toMatchObject({ statusCode: 502 });
+    const { refreshAccessToken } = await vi.importActual<typeof import("../lib/helpers")>("../lib/helpers");
+    const credential = { id: 1, type: "basecamp3_other_calendar", key: { refresh_token: "old" } };
+    await expect(refreshAccessToken(credential as CredentialPayload)).rejects.toMatchObject({
+      statusCode: 502,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
   it("validates persisted account and resource identifiers too", () => {
     expect(basecampId(123)).toBe("123");
     expect(basecampId("123")).toBe("123");
