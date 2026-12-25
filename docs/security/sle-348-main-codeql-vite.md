@@ -3,7 +3,7 @@
 Base: `eaa67195d9a66a31682251503608deff07ef469c` (PR 81 merge).
 Work is isolated in `fix/sle-348-main-codeql-vite`.
 The source-merge inventory gained two approved findings and its pinned hash was
-updated to match; see "Remaining CodeQL findings and gates". No publication gate,
+updated to match; see "Request-forgery findings and gates". No publication gate,
 exception, publish hash or deployment changes.
 
 ## Why the PR passed and main failed
@@ -107,21 +107,29 @@ strings and insertion order behave as before, and hostile keys are plain data.
 ### Which images are loaded
 
 `/api/social/og/image` takes two public image inputs: `meetingImage` (profile and
-event pages) and `logoUrl` (app-store pages). Previously the renderer fetched
-those URLs itself. The route now loads them through `loadOgImage` and gives the
-renderer only a PNG data URL, so it cannot fetch the original address. Fonts,
-backgrounds and the Cal logo remain fixed, operator-controlled URLs. The route
-runs on Node.js instead of Edge because it needs DNS and Sharp.
+event pages) and `logoUrl` (app-store pages). Originally the renderer fetched
+those URLs itself. The route now passes them to `loadOgImage`, which only uses them
+to select a picture that this site already holds. It makes no network request for
+them, and gives the renderer only a PNG data URL. Fonts, backgrounds and the Cal
+logo remain fixed, operator-controlled URLs. The route runs on Node.js instead of
+Edge because it needs local files, the database and Sharp.
 
 | Input | Treatment |
 | --- | --- |
-| Exact app-store logo path from the checked-in metadata (`/app-store/...` or `/api/app-store/...`) | Read from local `public/`, never fetched |
-| Default avatar: exactly `/avatar.svg`, or that path on the configured site or web app URL, also as a redirect from our avatar route | Read from local `public/avatar.svg`, never fetched |
-| Any other URL | Fetched under the network rules below; PNG, JPEG or WebP only |
+| Exact app-store logo path from the checked-in metadata (`/app-store/...` or `/api/app-store/...`) | Read from local `public/` |
+| Default avatar: exactly `/avatar.svg`, or that path on the configured site or web app URL | Read from local `public/avatar.svg` |
+| Uploaded photo: exactly `/api/avatar/<key>.png`, or that path on the configured site or web app URL | Read from the `Avatar` table; PNG, JPEG or WebP only. An unknown key gives the default avatar |
+| Any other address | Refused: the preview is drawn without the picture |
+
+**Behavior change.** A photo hosted elsewhere, for example one that a sign-in
+provider supplied, no longer appears in previews. It still appears on the booking
+page itself. An older stored photo that is still an SVG also gives no picture until
+the avatar route has converted it, which happens when the photo is first displayed.
 
 Matching compares the whole string. Queries, fragments, traversal, percent
 encoding and other hosts do not match. Local files must not be symbolic links and
-may be at most 1 MiB. A missing local file gives no image, not a network request.
+may be at most 1 MiB, stored photos at most 10 MiB. A missing local file gives no
+image.
 `copy-app-store-static.js` and the Dockerfile already place these files in the
 standalone image. Any failure renders the preview without that image.
 
@@ -148,40 +156,19 @@ hostname, as before this change.
 | Result | Cache-Control | Reason |
 | --- | --- | --- |
 | Everything requested is present, or no image was requested | One year, immutable | The URL carries the template version |
-| Image refused: disallowed address, unsupported or malformed file, over a limit | `public, max-age=86400` | The same input is refused again, so repeating a download of up to 10 MiB is wasteful. The owner may still replace the file behind the same address, so not a year |
-| Image or font unavailable: queue full, timeout, failed DNS lookup or connection, unsuccessful status, unreadable local file | `no-store` | The next request may succeed |
+| Image refused: unknown address, unsupported or malformed file, over a limit | `public, max-age=86400` | The same input is refused again. An older stored photo may still be converted, so not a year |
+| Image or font unavailable: queue full, timeout, failed database read, unreadable local file | `no-store` | The next request may succeed |
 
 Only complete previews carry an ETag, because it names the template version and
 not the picture. `next/og` does not report a failed load of the fixed background,
 so that case cannot be told apart and keeps long caching, as before.
 
-### Network rules
-
-- HTTP(S) only, without embedded credentials.
-- Each hop resolves its hostname once and every address must be global unicast.
-  The connection may use only those validated addresses, so a later DNS answer
-  cannot redirect it. Host header, SNI and certificate checks keep the hostname.
-- Redirects are followed manually, at most five, and each hop is checked again.
-- One DNS lookup runs at a time and 32 wait, per server process; further images are
-  unavailable. A started lookup cannot be cancelled, so it keeps its slot until it
-  ends. By default Node runs two at once for the whole server: measured on Linux,
-  two stalled hostnames held up an unrelated lookup for ten seconds, one did not.
-  While one is stalled, previews can miss other remote pictures.
-- One five-second deadline covers DNS, redirects and body. The body limit is
-  10 MiB. Invalid statuses and failed connections settle as "no image".
-- Only `NODE_ENV=development` may load from the configured loopback origin, and
-  only when the request starts there.
-
-This is pinning inside the application. It does not cover operator routing or
-NAT changes, or public hosts that act as proxies. Origins that resolve to a
-private address in production get no image.
-
 ### Decoding rules
 
-Remote bytes pass `sanitizeRaster` before any native decoder. It walks the file
+Stored photos pass `sanitizeRaster` before any native decoder. It walks the file
 with bounds checks, reads the dimensions itself and writes a new file holding
 only pixel data. Malformed files are refused. SVG, gzip, GIF, AVIF and TIFF are
-never decoded from a remote source, whatever their MIME type.
+never decoded from a stored photo, whatever its MIME type.
 
 | Format | Kept | Dropped or refused |
 | --- | --- | --- |
@@ -191,7 +178,7 @@ never decoded from a remote source, whatever their MIME type.
 
 Limits, none of which depends on a timeout:
 
-- 4 megapixels and 4096 px per side for remote images.
+- 4 megapixels and 4096 px per side for stored photos.
 - Losslessly coded WebP data, whether the picture or only its transparency, must
   be at most 512x512 px or at most 40 KiB. Such data can declare one group of code
   tables per 4x4 block, which costs far more memory than the pixels. A group takes
@@ -243,36 +230,20 @@ IPv4 still works. Webhooks, the logo route and the API v2 team validator share
 this helper. The self-hosted bypass runs before it, so private HTTP webhooks keep
 working. This is covered by unit tests only; no live server was contacted.
 
-## Remaining CodeQL findings and gates
+## Request-forgery findings and gates
 
-Two `js/request-forgery` findings remain, each at the guarded request call itself:
+Two `js/request-forgery` findings were first accepted for merging, on 2026-12-24
+("Yes, accept both and merge"). The publication gate accepts no exception for
+CRITICAL findings, so they blocked every new image. The user then chose to fix both
+in code.
 
-| File | Fingerprint | Why it is accepted |
-| --- | --- | --- |
-| `packages/lib/server/pinnedHttp.ts` | `acc69f7448469ee1:1` | Loading a picture from a caller-supplied address is the feature. Only validated public addresses are reachable, on every redirect; see "Network rules" |
-| `packages/app-store/basecamp3/lib/request.ts` | `ea685aaae6befeab:1` | The host is fixed, IDs must be decimal and redirects are refused; see "Basecamp" |
+| Former location | Fix |
+| --- | --- |
+| `packages/lib/server/pinnedHttp.ts` | Removed. Previews no longer request a caller-supplied address |
+| `packages/app-store/basecamp3/lib/request.ts` | `projectMutation.ts` encodes the project ID where it builds the URL. The ID was already limited to digits, so requests are unchanged; CodeQL recognizes the encoding but not the digit check |
 
-CodeQL does not recognize these checks, so no further code change would clear them
-without removing the feature.
-
-**Approval.** The user approved both on 2026-12-24 ("Yes, accept both and merge").
-Exactly these two identities were added to `codeql.findings` in
-`.github/sle-119/inherited-baseline.json`, and `baselineHash` in
-`scripts/foundation-baseline.mjs` was updated to match. No other entry changed. The
-file's own approval and evidence fields describe the original inventory, not these
-two; the evidence here is the full analysis in run 51659044501.
-
-**Remaining risk.** A stranger can make the server send a simple GET request to a
-public site of their choice through the preview route. The request carries no
-cookies or credentials, and the answer is only used if it is an acceptable image.
-
-**Scope.** Each identity is accepted once. A second instance, or a finding with a
-different fingerprint, is refused again. The approval has no expiry, because the
-inventory has none, so it stays until someone removes it. Because the acceptance
-follows only the flagged line, later changes to `ogImage.ts` or `ssrfProtection.ts`
-must be reviewed by hand.
-
-**Publication stays blocked.** The publication gate ignores this inventory and
-accepts no exception for CRITICAL findings, so it still reports
-`BLOCKED (js/request-forgery; js/request-forgery)`. No alert was dismissed, and
-GitHub's own CodeQL check does not read the inventory.
+**Inventory.** Both accepted identities are still listed in `codeql.findings` in
+`.github/sle-119/inherited-baseline.json`, although nothing matches them now.
+Removing them is a separate baseline change. Until then, a finding with the same
+rule, file and fingerprint would be accepted again for merging, but never for
+publication. No alert was dismissed.

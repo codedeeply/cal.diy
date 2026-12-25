@@ -6,6 +6,7 @@ import { appStoreMetadata } from "@calcom/app-store/apps.metadata.generated";
 import { AVATAR_FALLBACK, CAL_URL, WEBAPP_URL } from "../constants";
 
 type BundledImage = { relative: string; svg: boolean };
+type BundledBytes = { bytes: Buffer | null; svg: boolean };
 
 const assets = new Map<string, BundledImage>();
 for (const [directory, metadata] of Object.entries(appStoreMetadata)) {
@@ -22,24 +23,25 @@ for (const [directory, metadata] of Object.entries(appStoreMetadata)) {
 
 const defaultAvatar: BundledImage = { relative: AVATAR_FALLBACK.slice(1), svg: true };
 
-/** The absolute URL that our avatar route redirects to when a person has no stored photo. */
-export function isDefaultAvatarRedirect(location: string): boolean {
-  return location === new URL(AVATAR_FALLBACK, WEBAPP_URL).toString();
-}
-
 function findBundledImage(input: string): BundledImage | undefined {
   // getUserAvatarUrl() builds the absolute form. The whole string must match; its host is never parsed or contacted.
-  if (input === AVATAR_FALLBACK || input === CAL_URL + AVATAR_FALLBACK || isDefaultAvatarRedirect(input))
+  if ([AVATAR_FALLBACK, CAL_URL + AVATAR_FALLBACK, WEBAPP_URL + AVATAR_FALLBACK].includes(input))
     return defaultAvatar;
   return assets.get(input);
 }
 
 /** Only exact identifiers select local bytes; URL hostnames never establish trust. */
-export async function readBundledImage(
-  input: string
-): Promise<{ bytes: Buffer | null; svg: boolean } | undefined> {
+export async function readBundledImage(input: string): Promise<BundledBytes | undefined> {
   const asset = findBundledImage(input);
-  if (!asset) return undefined;
+  return asset && readAsset(asset);
+}
+
+/** The picture for a person without a stored photo. */
+export function readDefaultAvatar(): Promise<BundledBytes> {
+  return readAsset(defaultAvatar);
+}
+
+async function readAsset(asset: BundledImage): Promise<BundledBytes> {
   try {
     const segments = asset.relative.split("/");
     const name = segments.pop() ?? "";
@@ -58,7 +60,7 @@ export async function readBundledImage(
       await handle.close();
     }
   } catch {
-    // A missing standalone asset must not turn into a network SVG fetch.
+    // The caller must be able to tell a missing file from an unknown address.
     return { bytes: null, svg: asset.svg };
   }
 }

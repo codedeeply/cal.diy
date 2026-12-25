@@ -7,9 +7,8 @@ import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadOgImage } from "./ogImage";
 
-const request = vi.hoisted(() => vi.fn());
-vi.mock("node:dns/promises", () => ({ default: { lookup: vi.fn(async () => []) } }));
-vi.mock("./pinnedHttp", () => ({ requestPinnedImage: request }));
+const findAvatar = vi.hoisted(() => vi.fn());
+vi.mock("@calcom/prisma", () => ({ prisma: { avatar: { findUnique: findAvatar } } }));
 
 // Webex declares an .ico file, a format that neither Sharp nor the preview renderer can draw.
 const UNSUPPORTED = ["/app-store/webex//icon.ico"];
@@ -68,6 +67,6 @@ describe("every bundled app-store logo", () => {
     expect(Math.max(info.width, info.height)).toBeLessThanOrEqual(512);
     // A fully transparent result would mean that nothing was drawn.
     expect(channels.length < 4 || channels[3].max > 0).toBe(true);
-    expect(request).not.toHaveBeenCalled();
+    expect(findAvatar).not.toHaveBeenCalled();
   });
 });

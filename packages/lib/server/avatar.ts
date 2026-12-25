@@ -1,7 +1,5 @@
-import { v4 as uuidv4 } from "uuid";
-
 import { prisma } from "@calcom/prisma";
-
+import { v4 as uuidv4 } from "uuid";
 import { convertSvgToPng } from "./imageUtils";
 
 export const uploadAvatar = async ({ userId, avatar: data }: { userId: number; avatar: string }) => {
@@ -78,3 +76,10 @@ export const uploadLogo = async ({
 
   return `/api/avatar/${objectKey}.png`;
 };
+
+/** The stored bytes, unchecked: older rows can hold an SVG, and nothing here has decoded them. */
+export async function readStoredAvatar(objectKey: string): Promise<Buffer | null> {
+  const avatar = await prisma.avatar.findUnique({ where: { objectKey }, select: { data: true } });
+  if (!avatar) return null;
+  return Buffer.from(avatar.data.replace(/^data:image\/[a-z+]+;base64,/, ""), "base64");
+}
