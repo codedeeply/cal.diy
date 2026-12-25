@@ -13,15 +13,15 @@ const hevcMetadataFixture: Buffer = Buffer.from(
 );
 
 describe("approved native Sharp dependency", () => {
-  it.each(["apps/web", "packages/lib"])("%s directly resolves exact Sharp 0.35.5", (workspace) => {
+  it.each(["apps/web", "packages/lib"])("%s directly resolves exact Sharp 0.35.6", (workspace) => {
     const require = createRequire(resolve(workspace, "package.json"));
-    expect(require("./package.json").dependencies.sharp).toBe("0.35.5");
-    expect(require("sharp").versions.sharp).toBe("0.35.5");
+    expect(require("./package.json").dependencies.sharp).toBe("0.35.6");
+    expect(require("sharp").versions.sharp).toBe("0.35.6");
   });
 
   it("loads the repaired prebuilt libvips and libheif", () => {
-    expect(sharp.versions.vips).toBe("8.18.7");
-    expect(sharp.versions.heif).toBe("1.23.5");
+    expect(sharp.versions.vips).toBe("8.18.8");
+    expect(sharp.versions.heif).toBe("1.23.7");
   });
 });
 
