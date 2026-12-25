@@ -9,7 +9,7 @@ import { loadOgImage } from "./ogImage";
 const mocks = vi.hoisted(() => ({ findAvatar: vi.fn() }));
 vi.mock("@calcom/prisma", () => ({ prisma: { avatar: { findUnique: mocks.findAvatar } } }));
 
-const KEY = "0b8f3a52-6f0e-4c56-9d0c-0a6a4c1f2e11";
+const KEY = "00000000-0000-4000-8000-000000000001";
 const refused = { image: null, outcome: "refused" };
 const unavailable = { image: null, outcome: "unavailable" };
 

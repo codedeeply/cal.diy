@@ -11,7 +11,7 @@ import { loadOgImage } from "./ogImage";
 const mocks = vi.hoisted(() => ({ findAvatar: vi.fn() }));
 vi.mock("@calcom/prisma", () => ({ prisma: { avatar: { findUnique: mocks.findAvatar } } }));
 
-const STORED = "/api/avatar/0b8f3a52-6f0e-4c56-9d0c-0a6a4c1f2e11.png";
+const STORED = "/api/avatar/00000000-0000-4000-8000-000000000001.png";
 
 function store(bytes: Buffer, type = "png"): void {
   mocks.findAvatar.mockResolvedValue({ data: `data:image/${type};base64,${bytes.toString("base64")}` });
