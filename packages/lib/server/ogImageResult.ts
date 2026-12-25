@@ -1,6 +1,6 @@
 /**
  * "refused" means the address or file breaks a rule, so the same input gives the same answer.
- * "unavailable" means a retry may succeed: queue full, timeout, or a failed lookup, connection or response.
+ * "unavailable" means a retry may succeed: queue full, timeout, or a failed read.
  */
 export type OgImageResult =
   | { image: string | null; outcome: "complete" }
@@ -8,5 +8,3 @@ export type OgImageResult =
 
 export const REFUSED: OgImageResult = { image: null, outcome: "refused" };
 export const UNAVAILABLE: OgImageResult = { image: null, outcome: "unavailable" };
-
-export class ImageTooLargeError extends Error {}

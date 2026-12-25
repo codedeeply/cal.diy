@@ -8,9 +8,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { CAL_URL, WEBAPP_URL } from "../constants";
 import { loadOgImage } from "./ogImage";
 
-const mocks = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn() }));
-vi.mock("node:dns/promises", () => ({ default: { lookup: mocks.lookup } }));
-vi.mock("./pinnedHttp", () => ({ requestPinnedImage: mocks.request }));
+const mocks = vi.hoisted(() => ({ findAvatar: vi.fn() }));
+vi.mock("@calcom/prisma", () => ({ prisma: { avatar: { findUnique: mocks.findAvatar } } }));
+
+const STORED = "/api/avatar/0b8f3a52-6f0e-4c56-9d0c-0a6a4c1f2e11.png";
+
+function store(bytes: Buffer, type = "png"): void {
+  mocks.findAvatar.mockResolvedValue({ data: `data:image/${type};base64,${bytes.toString("base64")}` });
+}
 
 describe("bounded OG raster decode and trusted bundled logos", () => {
   const svg =
@@ -50,8 +55,7 @@ describe("bounded OG raster decode and trusted bundled logos", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(process, "cwd").mockReturnValue(root); // Standalone server's apps/web directory.
-    mocks.lookup.mockResolvedValue([{ address: "93.184.215.14", family: 4 }]);
-    mocks.request.mockImplementation(async () => new Response(new Uint8Array(fixtures.png)));
+    store(fixtures.png);
   });
   afterEach(() => vi.restoreAllMocks());
   afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -61,8 +65,7 @@ describe("bounded OG raster decode and trusted bundled logos", () => {
     "/api/app-store/zoomvideo/icon.svg",
   ])("renders the real bundled SVG locally: %s", async (input) => {
     expect((await loadOgImage(input)).image).toMatch(/^data:image\/png;base64,/);
-    expect(mocks.request).not.toHaveBeenCalled();
-    expect(mocks.lookup).not.toHaveBeenCalled();
+    expect(mocks.findAvatar).not.toHaveBeenCalled();
   });
   it.each([
     "/avatar.svg",
@@ -77,17 +80,13 @@ describe("bounded OG raster decode and trusted bundled logos", () => {
     expect([info.width, info.height]).toEqual([512, 512]);
     const center = (256 * 512 + 256) * info.channels;
     expect([...data.subarray(center, center + 4)]).toEqual([0x1f, 0x29, 0x37, 255]);
-    expect(mocks.request).not.toHaveBeenCalled();
-    expect(mocks.lookup).not.toHaveBeenCalled();
+    expect(mocks.findAvatar).not.toHaveBeenCalled();
   });
-  it("uses the local default avatar when the avatar route redirects to it", async () => {
-    mocks.request.mockImplementation(
-      async () => new Response(null, { status: 302, headers: { location: `${WEBAPP_URL}/avatar.svg` } })
-    );
-    expect((await loadOgImage("https://cal.example/api/avatar/missing.png")).image).toMatch(
-      /^data:image\/png/
-    );
-    expect(mocks.request).toHaveBeenCalledTimes(1);
+  it("uses the local default avatar when the stored photo no longer exists", async () => {
+    mocks.findAvatar.mockResolvedValue(null);
+    const { image } = await loadOgImage(STORED);
+    expect(image).toMatch(/^data:image\/png/);
+    expect(image).toBe((await loadOgImage("/avatar.svg")).image);
   });
   it.each([
     "https://attacker.example/avatar.svg",
@@ -101,21 +100,14 @@ describe("bounded OG raster decode and trusted bundled logos", () => {
     "avatar.svg",
     "/avatar.svg/",
   ])("does not treat %s as the default avatar", async (input) => {
-    mocks.request.mockImplementation(async () => new Response(svg));
     expect((await loadOgImage(input)).image).toBeNull();
   });
-  it("does not treat another host's avatar.svg redirect as the default avatar", async () => {
-    mocks.request.mockImplementation(
-      async () => new Response(null, { status: 302, headers: { location: "/avatar.svg" } })
-    );
-    expect((await loadOgImage("https://attacker.example/a.png")).image).toBeNull();
-  });
-  it("does not fall back to the network when the default avatar is missing", async () => {
+  it("draws nothing when the default avatar is missing", async () => {
     const file = join(root, "public/avatar.svg");
     renameSync(file, `${file}.missing`);
     try {
       expect((await loadOgImage("/avatar.svg")).image).toBeNull();
-      expect(mocks.request).not.toHaveBeenCalled();
+      expect(mocks.findAvatar).not.toHaveBeenCalled();
     } finally {
       renameSync(`${file}.missing`, file);
     }
@@ -128,8 +120,8 @@ describe("bounded OG raster decode and trusted bundled logos", () => {
     const photo = await sharp({ create: { width, height, channels: 3, background: "teal" } })
       .jpeg()
       .toBuffer();
-    mocks.request.mockImplementation(async () => new Response(new Uint8Array(photo)));
-    const output = (await loadOgImage("https://avatars.example/a")).image;
+    store(photo);
+    const output = (await loadOgImage(STORED)).image;
     const metadata = await sharp(Buffer.from(output?.split(",")[1] ?? "", "base64")).metadata();
     expect([metadata.width, metadata.height]).toEqual([outWidth, outHeight]);
   });
@@ -143,8 +135,8 @@ describe("bounded OG raster decode and trusted bundled logos", () => {
     const photo = await sharp(pixels, { raw: { width: 1600, height: 1600, channels: 3 } })
       .jpeg()
       .toBuffer();
-    mocks.request.mockImplementation(async () => new Response(new Uint8Array(photo)));
-    const output = (await loadOgImage("https://avatars.example/a")).image;
+    store(photo);
+    const output = (await loadOgImage(STORED)).image;
     expect(output).not.toBeNull();
     expect(output?.length).toBeLessThan(1.5 * 1024 * 1024);
   });
@@ -160,11 +152,8 @@ describe("bounded OG raster decode and trusted bundled logos", () => {
     "/app-store/zoomvideo/icon.svg#fragment",
     "//attacker.example/app-store/zoomvideo/icon.svg",
   ])("does not confer asset trust on lookalike input %s", async (input) => {
-    mocks.request.mockImplementation(
-      async () => new Response(svg, { headers: { "content-type": "image/png" } })
-    );
     expect((await loadOgImage(input)).image).toBeNull();
-    expect(mocks.request).not.toHaveBeenCalled();
+    expect(mocks.findAvatar).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -174,27 +163,15 @@ describe("bounded OG raster decode and trusted bundled logos", () => {
     Buffer.from(`<?xml version="1.0" encoding="UTF-16"?>${svg}`, "utf16le"),
     Buffer.from(`<?xml version="1.0"?>${svg}`, "utf16le").swap16(),
     gzipSync(Buffer.from(svg)),
-  ])("refuses remote/disguised SVG content without rendering it", async (bytes) => {
-    mocks.request.mockImplementation(
-      async () =>
-        new Response(new Uint8Array(bytes), {
-          headers: { "content-type": "image/png" },
-        })
-    );
-    expect((await loadOgImage("https://avatars.example/disguised.png")).image).toBeNull();
-  });
-  it("also refuses an SVG content type when bytes look raster", async () => {
-    mocks.request.mockImplementation(
-      async () =>
-        new Response(new Uint8Array(fixtures.png), {
-          headers: { "content-type": "image/svg+xml" },
-        })
-    );
-    expect((await loadOgImage("https://avatars.example/a")).image).toBeNull();
+  ])("refuses stored or disguised SVG content without rendering it", async (bytes) => {
+    for (const type of ["png", "svg+xml"]) {
+      store(bytes, type);
+      expect(await loadOgImage(STORED)).toEqual({ image: null, outcome: "refused" });
+    }
   });
   it.each(["png", "jpeg", "webp"])("still decodes a normal %s", async (format) => {
-    mocks.request.mockImplementation(async () => new Response(new Uint8Array(fixtures[format])));
-    expect((await loadOgImage("https://avatars.example/a")).image).toMatch(/^data:image\/png;base64,/);
+    store(fixtures[format], format);
+    expect((await loadOgImage(STORED)).image).toMatch(/^data:image\/png;base64,/);
   });
   it("keeps the transparency of an ordinary cut-out WebP larger than 512x512", async () => {
     const photo = await sharp({
@@ -211,27 +188,27 @@ describe("bounded OG raster decode and trusted bundled logos", () => {
       )
       .webp()
       .toBuffer();
-    mocks.request.mockImplementation(async () => new Response(new Uint8Array(photo)));
-    const { image } = await loadOgImage("https://avatars.example/a");
+    store(photo);
+    const { image } = await loadOgImage(STORED);
     const { data, info } = await sharp(Buffer.from(image?.split(",")[1] ?? "", "base64"))
       .raw()
       .toBuffer({ resolveWithObject: true });
     expect([info.width, info.height, info.channels]).toEqual([512, 512, 4]);
     expect([data[3], data[(256 * 512 + 256) * 4 + 3]]).toEqual([0, 255]);
   });
-  it("does not fall back to the network when a known bundled logo is missing", async () => {
+  it("draws nothing when a known bundled logo is missing", async () => {
     const file = join(root, "public/app-store/zoomvideo/icon.svg");
     renameSync(file, `${file}.missing`);
     try {
       expect((await loadOgImage("/app-store/zoomvideo/icon.svg")).image).toBeNull();
-      expect(mocks.request).not.toHaveBeenCalled();
+      expect(mocks.findAvatar).not.toHaveBeenCalled();
     } finally {
       renameSync(`${file}.missing`, file);
     }
   });
   it.each(["oversized", "animated"])("refuses raster %s before output decode", async (format) => {
     if (format === "animated") expect((await sharp(fixtures[format]).metadata()).pages).toBe(2);
-    mocks.request.mockImplementation(async () => new Response(new Uint8Array(fixtures[format])));
-    expect((await loadOgImage("https://avatars.example/a")).image).toBeNull();
+    store(fixtures[format]);
+    expect((await loadOgImage(STORED)).image).toBeNull();
   });
 });

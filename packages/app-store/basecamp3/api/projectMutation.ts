@@ -55,7 +55,7 @@ export async function handler(req: NextApiRequest) {
   }
 
   const scheduleResponse = await basecampFetch(
-    `https://3.basecampapi.com/${basecampUserId}/projects/${projectId}.json`,
+    `https://3.basecampapi.com/${basecampUserId}/projects/${encodeURIComponent(projectId)}.json`,
     {
       headers: {
         "User-Agent": user_agent as string,
